@@ -1,0 +1,610 @@
+"use strict";
+
+const readingStatus = {
+  unread: "Unread", future: "Want to read", reading: "Reading",
+  finished: "Finished", paused: "Paused", stopped: "Stopped",
+};
+const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records"};
+const readingSnapshots = new Map();
+const readingLoads = new Map();
+const trackerScope = body => body.dataset.trackerScope || "tracker";
+let readingSaving = false;
+
+const newId = () => crypto.randomUUID().replaceAll("-", "");
+const localDate = () => {
+  const now = new Date();
+  return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const emptyBook = () => ({status:"unread", reads:{}, journal:{}});
+const recordedFinish = record => Object.values(record.reads).some(read => read.completed || read.finish);
+const trackerNotice = () => '<p class="tracker-notice" role="status"></p>';
+const unavailableTracker = () =>
+  '<p>Open <strong>Launch Novel Atlas.command</strong> to use your project reading database.</p>';
+
+function bookAnchor(id) {
+  const art = data.covers[id];
+  const thumbnail = art ? '<img src="'+s(art.asset)+'" alt="">' :
+    '<span aria-hidden="true" style="background:'+colour(id)+'">✧</span>';
+  return '<div class="book-anchor">'+thumbnail+'<span class="book-anchor-title">'+s(title(id))+'</span>'+
+    '<button type="button" data-log-jump>Reading log</button></div>';
+}
+
+const holdingLabels = {"":"Set ownership", owned:"Owned", unowned:"Not owned", buy:"To buy"};
+const progressLabel = status => status === "future" ? "To read" : readingStatus[status || "unread"];
+
+function bookBadges(id) {
+  return localTracker ? '<div class="tracker-body book-badges" data-badges="'+s(id)+'"></div>' : "";
+}
+
+function clubEntries(id) {
+  return Object.entries(data.club).flatMap(([year,items]) =>
+    items.filter(item=>item.guide===id).map(item=>({year,id:item.id})));
+}
+
+function holdingForm(id, value = "") {
+  const manual = !works.has(id);
+  const options = Object.entries(holdingLabels).filter(([key])=>!manual || key!=="unowned").map(([key,label])=>
+    '<option value="'+key+'"'+(key===value ? " selected" : "")+'>'+(!key && value ? "Clear mark" : label)+'</option>').join("");
+  const destination = value==="owned" ? "shelf" : value==="buy" ? "shopping" : "";
+  const action = destination ? href("#/tracker/"+destination, trackerTabs[destination]+" ↗","holding-link") :
+    '<button type="submit" value="buy" class="buy-shortcut">+ Shopping list</button>';
+  return '<form data-reading-action="hold" data-item="'+s(id)+'" class="holding-form">'+
+    '<select name="holding" aria-label="Ownership" class="holding-'+value+'">'+options+'</select>'+action+'</form>';
+}
+
+function fillBadges(body,state) {
+  const id = body.dataset.badges;
+  const status = state.books[id]?.status || "unread";
+  const personal = body.closest(".club-log")
+    ? href(book(id),"Personal · "+progressLabel(status),"read-tag "+status)
+    : '<button type="button" class="read-tag '+status+'" data-log-jump title="Open personal reading log">'+progressLabel(status)+'</button>';
+  const clubBooks = readingSnapshots.get("club")?.state.books;
+  const club = !clubBooks ? "" : clubEntries(id).map(entry =>
+    href("#/club/"+entry.year+"/"+entry.id,"WC "+entry.year.slice(-2)+" · "+progressLabel(clubBooks[entry.id]?.status),"read-tag wc")).join("");
+  body.innerHTML = personal+club+holdingForm(id,state.holdings?.[id]?.status)+
+    '<span class="tracker-notice" aria-live="polite"></span>';
+}
+
+function bookLog(id) {
+  return '<details id="book-log" class="attachment tracker-book" data-work="'+s(id)+'">'+
+    '<summary>Reading log &amp; journal</summary><div class="tracker-body">'+unavailableTracker()+'</div></details>';
+}
+
+function trackerPage(tab) {
+  return '<section class="wrap tracker-page">'+pageHead("Your reading","Reading tracker")+
+    '<nav class="tracker-tabs" aria-label="Reading lists">'+Object.entries(trackerTabs).map(([id,label]) =>
+      '<a href="#/tracker/'+id+'"'+(tab === id ? ' aria-current="page"' : '')+'>'+label+'</a>').join("")+
+    '</nav>'+(browserStorage ? '<p class="local-note">Saved in this browser profile on this device. Use separate profiles on a shared computer. Export a backup before clearing site data or switching devices.</p>' : '')+
+    '<div class="tracker-body" data-tracker-tab="'+tab+'">'+unavailableTracker()+'</div>'+footer()+'</section>';
+}
+
+function syncBookAnchor() {
+  const anchor = document.querySelector(".book-anchor");
+  if (!anchor || splitReader.matches) return;
+  const titleLine = document.getElementById("book-title");
+  const header = document.getElementById("top");
+  anchor.classList.toggle("pinned", titleLine.getBoundingClientRect().bottom <= header.offsetHeight);
+}
+
+function syncTrackerPage() {
+  syncBookAnchor();
+  const dashboard = document.querySelector("[data-tracker-tab], [data-club-year], .club-log [data-tracker-scope=club]");
+  const badges = document.querySelector("[data-badges]");
+  if (badges) loadTracker(badges);
+  const panel = document.querySelector("#book-log");
+  if (dashboard) loadTracker(dashboard);
+  if (panel) {
+    panel.addEventListener("toggle", () => {
+      if (panel.open) loadTracker(panel.querySelector(".tracker-body"));
+    });
+    if (panel.open) loadTracker(panel.querySelector(".tracker-body"));
+  }
+}
+
+async function readSnapshot(scope) {
+  if (!readingLoads.has(scope)) {
+    readingLoads.set(scope,trackerRequest(scope).finally(() => readingLoads.delete(scope)));
+  }
+  const result = await readingLoads.get(scope);
+  if (result.revision >= (readingSnapshots.get(scope)?.revision ?? -1)) readingSnapshots.set(scope,result);
+}
+
+async function loadTracker(body) {
+  if (!localTracker) return;
+  if (body.dataset.loaded) return;
+  if (!body.dataset.clubYear && !body.dataset.badges) body.textContent = "Opening your reading records…";
+  body.setAttribute("aria-busy", "true");
+  const scope = trackerScope(body);
+  try {
+    const withClub = body.dataset.badges && clubEntries(body.dataset.badges).length;
+    const club = withClub ? readSnapshot("club").catch(()=>readingSnapshots.delete("club")) : null;
+    await readSnapshot(scope);
+    if (club) await club;
+    if (body.isConnected) {
+      fillTracker(body);
+      if (body.closest("#book-log")) refreshBadges();
+    }
+  } catch {
+    if (body.dataset.clubYear) {
+      body.querySelector(".club-count").textContent = "Reading records unavailable";
+      return;
+    }
+    body.innerHTML = '<p>Your reading database is unavailable.</p><button type="button" class="button outline" data-tracker-retry>Try again</button>';
+  } finally {
+    body.removeAttribute("aria-busy");
+  }
+}
+
+function refreshBadges() {
+  const badges = document.querySelector("[data-badges][data-loaded]");
+  if (badges) fillTracker(badges);
+}
+
+// Suggest today only on a new completion. Leave explicit edits and old records alone.
+document.addEventListener("input",event=>{
+  if (event.target.matches('input[name="finish"]')) delete event.target.dataset.suggested;
+});
+document.addEventListener("change",event=>{
+  const field = event.target;
+  if (field.matches('.holding-form select')) field.form.requestSubmit();
+  if (!field.matches('[data-reading-action="read"] select[name="status"]')) return;
+  const finish = field.form.elements.finish;
+  if (field.value==="finished" && !finish.value) {
+    finish.dataset.suggested = finish.value = localDate();
+  } else if (field.value!=="finished" && finish.dataset.suggested) {
+    if (finish.value === finish.dataset.suggested) finish.value = "";
+    delete finish.dataset.suggested;
+  }
+});
+
+function statusOptions(selected) {
+  return Object.entries(readingStatus).map(([value,label]) =>
+    '<option value="'+value+'"'+(selected === value ? ' selected' : '')+'>'+label+'</option>').join("");
+}
+
+function readingFields(record = {}) {
+  return '<div class="tracker-fields">'+
+    '<label>Start date<input type="date" name="start" value="'+s(record.start)+'"></label>'+
+    '<label>Finish date<input type="date" name="finish" value="'+s(record.finish)+'"></label>'+
+    '<label>Rating<select name="rating"><option value="">Unrated</option>'+
+    [1,2,3,4,5].map(number => '<option value="'+number+'"'+(record.rating === number ? ' selected' : '')+
+        '>'+number+' / 5</option>').join("")+'</select></label></div>';
+}
+
+function confirmRemove(label) {
+  return '<button type="submit" name="remove" formnovalidate class="button subtle">'+s(label)+'</button>';
+}
+
+function readingForm(entryId, value, primary, state) {
+  return '<form data-reading-action="read" data-item="'+s(entryId)+'">'+
+    (primary ? '<label>Read status<select name="status">'+statusOptions(state)+'</select></label>' : '')+
+    readingFields(value)+'<div class="tracker-actions"><button class="button" type="submit">'+
+    (entryId || primary ? "Save reading record" : "Add reading record")+'</button>'+
+    (entryId ? confirmRemove("Remove this reading record") : '')+'</div></form>';
+}
+
+function journalForm(entryId, entry) {
+  return '<form data-reading-action="journal" data-item="'+s(entryId)+'"><label>Entry date'+
+    '<input type="date" name="date" required value="'+s(entry?.date ?? localDate())+'"></label>'+
+    '<label>Journal note<textarea name="text" maxlength="24000" rows="5" required>'+s(entry?.text)+'</textarea></label>'+
+    '<div class="tracker-actions"><button class="button" type="submit">'+
+    (entryId ? "Save journal edit" : "Add journal entry")+'</button>'+
+    (entryId ? confirmRemove("Delete entry") : '')+'</div></form>';
+}
+
+function bookTracker(record) {
+  const readings = Object.entries(record.reads).reverse();
+  const [latestId, latest] = readings[0] || [];
+  const previous = readings.slice(1).map(([id, value], index) =>
+    '<details class="tracker-card"><summary>Earlier reading '+(index+1)+
+    (value.finish ? ' · '+s(value.finish) : '')+'</summary>'+readingForm(id,value,false)+'</details>').join("");
+  const entries = Object.entries(record.journal).reverse().sort((a,b) => b[1].date.localeCompare(a[1].date));
+  const journal = entries.map(([id,entry]) =>
+    '<article class="tracker-card"><time datetime="'+s(entry.date)+'">'+s(entry.date)+'</time>'+
+    '<p class="journal-entry">'+s(entry.text)+'</p><details><summary>Edit entry</summary>'+
+    journalForm(id,entry)+'</details></article>').join("");
+  return trackerNotice()+'<section aria-label="Reading record"><h3>Reading record</h3>'+
+    readingForm(latestId,latest,true,record.status)+
+    (readings.length ? '<details class="tracker-card"><summary>Add another reading</summary>'+readingForm("",{},false)+'</details>' : '')+
+    previous+'</section><section aria-label="Book journal"><h3>Book journal</h3>'+journal+
+    '<details class="tracker-card"'+(entries.length ? '' : ' open')+'><summary>New journal entry</summary>'+
+    journalForm("",null)+'</details></section>';
+}
+
+function catalogueRows(state, tab) {
+  return Object.entries(state.books).filter(([,record]) => {
+    if (tab === "all") return true;
+    if (tab === "reading") return ["reading","paused"].includes(record.status);
+    if (tab === "finished") return record.status === "finished" || recordedFinish(record);
+    return record.status === "future";
+  }).map(([id,record]) => ({id, title:title(id), author:works.get(id).author, record}));
+}
+
+function readingOrder(item) {
+  const profile = data.readings[item.id];
+  const length = readingLength(item.id);
+  return profile && length ? [profile.difficulty, profile.effort, length.maxHours, -profile.depth] : [Infinity];
+}
+
+function compareFuture(a,b) {
+  const left = readingOrder(a), right = readingOrder(b);
+  for (let i=0; i<left.length && i<right.length; i++) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return a.title.localeCompare(b.title, "en");
+}
+
+function trackerRows(state, tab) {
+  const entries = catalogueRows(state,tab);
+  if (tab === "future") entries.push(...Object.entries(state.future).map(([id,item]) => ({...item,id})));
+  const future = tab === "future";
+  entries.sort(future ? compareFuture : (a,b) => a.title.localeCompare(b.title, "en"));
+  const empty = {reading:"Your current reading will appear here.", finished:"Your completed books will appear here.",
+    future:"Add books you want to read.", all:"Your reading records and book journals will appear here."};
+  const guidance = future && entries.some(item => data.readings[item.id])
+    ? '<h3>Suggested reading order</h3>'+meta("Starts with easier books, then compares effort and the slower reading estimate. Greater depth breaks ties.")
+    : "";
+  return entries.length ? guidance+'<ol class="tracker-list">'+entries.map((item,index) => {
+    const last = Object.values(item.record?.reads || {}).at(-1);
+    const tags = [item.record ? readingStatus[item.record.status] : "Added by you",
+      !future && holdingLabels[state.holdings?.[item.id]?.status],
+      last?.start ? "Started "+last.start : "", last?.finish ? "Finished "+last.finish : "",
+      last?.rating ? last.rating+" / 5" : ""].filter(Boolean);
+    const name = item.record ? href(book(item.id),item.title) : s(item.title);
+    const profile = data.readings[item.id], length = readingLength(item.id);
+    const basis = !future ? "" : profile && length
+      ? meta([scoreLabel("difficulty",profile.difficulty),scoreLabel("effort",profile.effort),
+              durationText(length),scoreLabel("depth",profile.depth)].join(" · "))
+      : meta("Reading estimate open");
+    const number = future && profile && length ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
+    const jacket = data.covers[item.id];
+    const thumbnail = jacket ? '<a href="'+book(item.id)+'" tabindex="-1" aria-hidden="true"><img class="record-art" src="'+jacket.asset+'" alt=""></a>' : '';
+    return '<li>'+thumbnail+'<div class="record-copy"><h3>'+number+name+'</h3><div class="metadata">'+(item.record ? byline(works.get(item.id)) : s(item.author))+
+      ' · '+s(tags.join(" · "))+'</div>'+basis+(item.record ? tagsFor(works.get(item.id)) : "")+'</div>'+
+      (future ? holdingForm(item.id,state.holdings?.[item.id]?.status) : '')+
+      (tab === "future" ? '<form data-reading-action="remove-future" data-item="'+s(item.id)+'">'+
+        '<button class="button outline" type="submit" aria-label="Remove '+s(item.title)+' from future reading">Remove</button></form>' : '')+
+      '</li>';
+  }).join("")+'</ol>' : '<p class="tracker-empty">'+empty[tab]+'</p>';
+}
+
+function shelfRows(state, tab) {
+  const shopping = tab==="shopping";
+  const holdings = Object.entries(state.holdings || {}).filter(([,entry]) =>
+    entry.status === (shopping ? "buy" : "owned"));
+  const cards = holdings.map(([id,entry]) => ({id,work:works.get(id) || entry}))
+    .sort((a,b)=>a.work.title.localeCompare(b.work.title,"en")).map(({id,work})=>{
+      const known = works.has(id);
+      const art = known ? '<a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>' :
+        '<div class="manual-spine" aria-hidden="true">'+s(work.title.slice(0,80))+'</div>';
+      const status = known ? progressLabel(state.books[id]?.status) : state.future[id] ? "To read" : "Added by you";
+      return '<li><div class="shelf-art">'+art+'</div><div class="shelf-caption">'+
+        '<div class="shelf-state">'+status+'</div><h3>'+(known ? href(book(id),work.title) : s(work.title))+'</h3>'+
+        '<div class="metadata">'+(known ? byline(work) : s(work.author))+'</div></div>'+
+        '<form data-reading-action="hold" data-item="'+s(id)+'">'+
+        (shopping ? '<button class="button" value="owned" type="submit">Mark owned</button>' : '')+
+        '<button class="holding-link" type="submit" value="" aria-label="Remove '+s(work.title)+' from '+trackerTabs[tab]+'">Remove</button></form></li>';
+    }).join("");
+  const count = holdings.length;
+  return '<div class="shelf-head"><h2>'+trackerTabs[tab]+' <span>'+count+'</span></h2>'+
+    '<button class="button outline" type="button" data-add-title>+ Add book</button></div>'+
+    (cards ? '<ul class="personal-shelf">'+cards+'</ul>' :
+      '<p class="tracker-empty">'+(shopping ? 'Choose <strong>To buy</strong> on a book page or add a title below.' :
+      'Choose <strong>Owned</strong> on a book page or add a title below.')+'</p>');
+}
+
+function futureForms(tab) {
+  const future = tab === "future";
+  const action = future ? "queue" : "add-holding";
+  const label = future ? "Add to future reading" : tab==="shopping" ? "Add to shopping list" : "Add to my shelf";
+  const choices = [...works.values()].sort((a,b) => a.title.localeCompare(b.title, "en")).map(work =>
+    '<option value="'+s(work.id)+'">'+s(work.title+(work.author ? " · "+work.author : ""))+'</option>').join("");
+  return '<div class="future-forms" id="add-title"><form data-reading-action="'+action+'"><h3>From your library</h3>'+
+    '<label>Catalogue book<select name="work" required><option value="">Choose a book</option>'+choices+
+    '</select></label><button class="button" type="submit">'+label+'</button></form>'+
+    '<form data-reading-action="'+(future ? "manual" : action)+'"><h3>Add another title</h3>'+
+    '<label>Title<input name="title" maxlength="300" required></label>'+
+    '<label><span>Author <span class="small">(optional)</span></span><input name="author" maxlength="200"></label>'+
+    '<button class="button" type="submit">Add title</button></form></div>';
+}
+
+function fillTracker(body) {
+  body.dataset.loaded = "true";
+  const work = body.closest("[data-work]")?.dataset.work;
+  const state = readingSnapshots.get(trackerScope(body)).state;
+  if (body.dataset.badges) {
+    fillBadges(body,state);
+    return;
+  }
+  if (body.dataset.clubYear) {
+    updateClub(body, state.books);
+    return;
+  }
+  if (work) {
+    body.innerHTML = bookTracker(state.books[work] || emptyBook());
+  } else {
+    const tab = body.dataset.trackerTab;
+    const personal = tab==="shelf" || tab==="shopping";
+    body.innerHTML = trackerNotice()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
+      (personal || tab==="future" ? futureForms(tab) : '')+
+      '<details class="tracker-card"><summary>Reading backup</summary>'+
+      '<p>Export your reading records, journals, future reading, shelf and shopping list.'+
+      (browserStorage ? ' This includes WC journals and custom lists.' : '')+' Import adds missing entries and keeps existing edits.</p>'+
+      '<button type="button" class="button outline" data-tracker-export>Export backup</button>'+
+      '<form data-reading-action="import"><label>Backup file<input type="file" name="backup" accept=".json,application/json" required></label>'+
+      '<button type="submit" class="button">Import backup</button></form></details>';
+  }
+}
+
+function mergeBackup(state, backup, known = works) {
+  if (backup?.schema !== 1 || !backup.books || Array.isArray(backup.books) ||
+      !backup.future || Array.isArray(backup.future) ||
+      typeof backup.books !== "object" || typeof backup.future !== "object") {
+    throw new Error("Choose a Novel Atlas reading backup.");
+  }
+  for (const [id, imported] of Object.entries(backup.books)) {
+    if (!known.has(id)) throw new Error("This backup contains an unknown catalogue book.");
+    if (!imported || !imported.reads || !imported.journal ||
+        typeof imported.reads !== "object" || typeof imported.journal !== "object" ||
+        !(imported.status in readingStatus)) throw new Error("A reading record in this backup is incomplete.");
+    const current = state.books[id];
+    state.books[id] = current ? {status:current.status,
+      reads:{...imported.reads,...current.reads},journal:{...imported.journal,...current.journal}} : imported;
+  }
+  state.future = {...backup.future,...state.future};
+  if (Object.hasOwn(backup,"holdings")) {
+    if (!backup.holdings || typeof backup.holdings!=="object" || Array.isArray(backup.holdings))
+      throw new Error("The shelf in this backup is incomplete.");
+    state.holdings = {...backup.holdings,...state.holdings};
+  }
+}
+
+function manualTitle(state, fields) {
+  const title = fields.get("title").trim(), author = fields.get("author").trim();
+  if (!title) throw new Error("Enter a title.");
+  const same = Object.entries({...state.holdings,...state.future}).find(([,entry])=>
+    entry.title && entry.title.toLowerCase()===title.toLowerCase() && entry.author.toLowerCase()===author.toLowerCase());
+  return same ? [same[0], {title:same[1].title, author:same[1].author}] : [newId(), {title,author}];
+}
+
+async function applyReadingAction(state, form, submitter) {
+  const action = form.dataset.readingAction;
+  const fields = new FormData(form);
+  const work = form.closest("[data-work]")?.dataset.work;
+  const id = form.dataset.item;
+  const remove = submitter?.name === "remove";
+  const record = work && action!=="hold" ? (state.books[work] ??= emptyBook()) : null;
+  switch (action) {
+    case "add-holding": {
+      const [key,detail] = fields.has("work") ? [fields.get("work"),{}] : manualTitle(state,fields);
+      const status = form.closest("[data-tracker-tab]").dataset.trackerTab==="shopping" ? "buy" : "owned";
+      if (state.holdings?.[key]?.status==="owned" && status==="buy")
+        throw new Error("You already own this book. It’s on My shelf.");
+      (state.holdings ??= {})[key] = {...detail,status};
+      break;
+    }
+    case "hold": {
+      const status = submitter?.value ?? fields.get("holding");
+      state.holdings ??= {};
+      if (!status) delete state.holdings[id];
+      else state.holdings[id] = {...(state.holdings[id] || state.future[id]),status};
+      break;
+    }
+    case "read": {
+      if (remove) {
+        delete record.reads[id];
+        break;
+      }
+      const start = fields.get("start"), finish = fields.get("finish");
+      if (start && finish && start > finish) throw new Error("The finish date must fall on or after the start date.");
+      const rating = fields.get("rating") ? Number(fields.get("rating")) : null;
+      if (fields.has("status")) record.status = fields.get("status");
+      const completed = fields.has("status")
+        ? record.status === "finished" || (record.status !== "unread" && !!record.reads[id]?.completed)
+        : !!record.reads[id]?.completed;
+      if (id || start || finish || rating || completed || !fields.has("status")) {
+        record.reads[id || newId()] = {start,finish,rating,completed};
+      }
+      break;
+    }
+    case "journal":
+      if (remove) delete record.journal[id];
+      else record.journal[id || newId()] = {date:fields.get("date"),text:fields.get("text").trim()};
+      break;
+    case "queue": {
+      const chosen = fields.get("work");
+      (state.books[chosen] ??= emptyBook()).status = "future";
+      break;
+    }
+    case "manual": {
+      const [key,item] = manualTitle(state,fields);
+      state.future[key] = item;
+      break;
+    }
+    case "remove-future":
+      if (works.has(id)) state.books[id].status = recordedFinish(state.books[id]) ? "finished" : "unread";
+      else delete state.future[id];
+      break;
+    case "import": {
+      const file = fields.get("backup");
+      if (file.size > (browserStorage ? 32 : 8) * 1024 * 1024) throw new Error("That backup is too large.");
+      let backup;
+      try { backup = JSON.parse(await file.text()); }
+      catch { throw new Error("Choose a valid JSON backup."); }
+      if (browserStorage) return backup;
+      if (backup?.club || backup?.lists) throw new Error("Open this full backup in the hosted edition to restore club and list records.");
+      mergeBackup(state,backup);
+      break;
+    }
+  }
+}
+
+document.addEventListener("submit", async event => {
+  const form = event.target;
+  if (!form.matches("[data-reading-action]")) return;
+  event.preventDefault();
+  const body = form.closest(".tracker-body");
+  const scope = trackerScope(body);
+  if (readingSaving || !readingSnapshots.has(scope)) {
+    if (form.elements.holding) form.reset();
+    body.querySelector(".tracker-notice").textContent = "Please wait for the current save, then try again.";
+    return;
+  }
+  if ((event.submitter?.name === "remove") && !window.confirm("Remove this saved entry?")) return;
+  readingSaving = true;
+  body.querySelector(".tracker-notice").textContent = "Saving…";
+  body.setAttribute("aria-busy","true");
+  const submitter = event.submitter;
+  if (submitter) submitter.disabled = true;
+  try {
+    const {revision,state} = structuredClone(readingSnapshots.get(scope));
+    const backup = await applyReadingAction(state,form,submitter);
+    const saved = browserStorage && form.dataset.readingAction==="import"
+      ? await importBrowserRecords(backup,{revision,state})
+      : await trackerRequest(scope,{
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
+    });
+    readingSnapshots.set(scope,saved);
+    if (!body.dataset.badges) refreshBadges();
+    if (body.isConnected) {
+      fillTracker(body);
+      const notice = body.querySelector(".tracker-notice");
+      if (body.dataset.badges) {
+        notice.textContent = "Saved";
+        body.querySelector("select").focus({preventScroll:true});
+        setTimeout(()=>notice.textContent="",1800);
+        return;
+      }
+      const imported = form.dataset.readingAction === "import";
+      notice.textContent = browserStorage ? (imported ? "Backup merged in this browser." : "Saved in this browser.") :
+        (imported ? "Backup merged into the project." : "Saved to the project.");
+      notice.tabIndex = -1;
+      notice.focus({preventScroll:true});
+    }
+  } catch (error) {
+    if (form.elements.holding) form.reset();
+    const notice = body.querySelector(".tracker-notice");
+    notice.textContent = error.message;
+    notice.scrollIntoView({block:"nearest"});
+  } finally {
+    readingSaving = false;
+    body.removeAttribute("aria-busy");
+    if (submitter?.isConnected) submitter.disabled = false;
+  }
+});
+
+document.addEventListener("click", async event => {
+  const control = event.target.closest("button");
+  if (control?.matches("[data-add-title]")) {
+    const target = document.querySelector("#add-title");
+    target.scrollIntoView({block:"center"});
+    target.querySelector("select").focus({preventScroll:true});
+  } else if (control?.matches("[data-log-jump]")) {
+    const panel = document.getElementById("book-log");
+    panel.open = true;
+    panel.scrollIntoView({block:"start"});
+    panel.querySelector("summary").focus({preventScroll:true});
+  } else if (control?.matches("[data-tracker-retry]")) {
+    loadTracker(control.closest(".tracker-body"));
+  } else if (control?.matches("[data-tracker-export]") && readingSnapshots.has("tracker")) {
+    let backup;
+    try { backup = browserStorage ? await exportBrowserRecords() : readingSnapshots.get("tracker").state; }
+    catch { control.closest(".tracker-body").querySelector(".tracker-notice").textContent="Backup unavailable. Reopen the tracker and try again."; return; }
+    const file = new Blob([JSON.stringify(backup,null,2)+"\n"], {type:"application/json"});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "Novel-Atlas-Reading-"+localDate()+".json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  }
+});
+
+window.addEventListener("scroll", syncBookAnchor, {passive:true});
+window.addEventListener("resize", syncBookAnchor);
+
+// Array order is the editorial route. Sorting and filtering never change the saved keys.
+const clubViews = new Map();
+function clubShelf(year, books, mode, remaining) {
+  const list = data.club[year].map((item,index) => {
+    const record = books[item.id];
+    const done = record && (record.status === "finished" || recordedFinish(record));
+    return {...item, rank:index+1, done, status:record?.status || "unread"};
+  });
+  if (mode === "az") list.sort((a,b) => a.title.localeCompare(b.title,"en"));
+  if (mode === "hours") list.sort((a,b) => a.maxHours-b.maxHours || a.rank-b.rank);
+  const cards = list.filter(item => !remaining || !item.done).map(item =>
+    '<li class="club-item"><a href="#/club/'+year+'/'+item.id+'" aria-label="'+s(item.title)+'">'+
+    '<div class="plinth"><span class="ordinal">'+String(item.rank).padStart(2,"0")+'</span>'+
+    folio(item.cover)+'<span class="enter" aria-hidden="true">↗</span></div>'+
+    '<div class="club-caption"><div class="club-line"><span class="status-dot '+item.status+'">'+
+    readingStatus[item.status]+'</span><span>'+durationText(item)+'</span></div>'+
+    '<h3>'+s(item.title)+'</h3></div></a><div class="club-info"><div class="metadata">'+byline(works.get(item.guide))+
+    (item.scope?' · '+s(item.scope):'')+'</div>'+
+    '<div class="attributes">'+s(scoreLabel("difficulty",item.difficulty))+' · '+s(scoreLabel("depth",item.depth))+'</div>'+
+    '<p class="club-note">'+s(item.note)+'</p><div class="club-guide">'+href(book(item.guide),"Reading guide →","text-link")+
+    href("#/club/"+year+"/"+item.id,"Journal","text-link")+'</div>'+tagsFor(works.get(item.guide))+'</div></li>').join("");
+  return cards || '<li class="tracker-empty">You’ve finished this collection.</li>';
+}
+
+function updateClub(body, books) {
+  const year = body.dataset.clubYear;
+  const list = data.club[year];
+  const done = list.filter(({id}) => books[id] && (books[id].status === "finished" || recordedFinish(books[id]))).length;
+  body.querySelector(".club-count").textContent = done+" of "+list.length+" readings completed";
+  body.querySelector("progress").value = done;
+  const mode = body.querySelector("[aria-pressed=true]").dataset.clubSort;
+  const remaining = body.querySelector("#remaining").checked;
+  clubViews.set(year,{mode,remaining});
+  body.querySelector(".club-grid").innerHTML = clubShelf(year,books,mode,remaining);
+}
+
+document.addEventListener("click",event => {
+  const button = event.target.closest("[data-club-sort]");
+  if (!button) return;
+  const body = button.closest("[data-club-year]");
+  for (const tab of body.querySelectorAll("[data-club-sort]")) tab.setAttribute("aria-pressed",String(tab===button));
+  updateClub(body,readingSnapshots.get("club")?.state.books || {});
+});
+document.addEventListener("change",event => {
+  if (event.target.id === "remaining") updateClub(event.target.closest("[data-club-year]"),readingSnapshots.get("club")?.state.books || {});
+});
+
+function clubPage(year, identifier) {
+  const list = data.club[year];
+  const choices = '<nav class="years" aria-label="Book club years">'+Object.keys(data.club).sort().map(value =>
+    '<a href="#/club/'+value+'"'+(year === value ? ' aria-current="page"' : '')+'>'+value+'</a>').join("")+'</nav>';
+  if (!identifier) {
+    const {mode,remaining}=clubViews.get(year) || {mode:"route",remaining:false};
+    const progress = list.length ? '<div class="club-progress"><progress aria-label="Reading progress" value="0" max="'+list.length+'"></progress>'+
+      '<span class="club-count">'+(localTracker ? 'Loading progress…' : list.length+' books · Open the local app to track progress')+'</span></div>' : "";
+    return '<section class="club-page"'+(list.length ? ' data-tracker-scope="club" data-club-year="'+year+'"' : '')+'>'+
+      '<header class="club-hero dark">'+sculpture()+'<div class="wrap"><div class="club-edition">'+eyebrow("Solo reading")+choices+
+      '</div><h1>WC Book <em>Club</em></h1>'+progress+'</div></header>'+
+      '<div class="wrap">'+(list.length ?
+      '<div class="club-tools"><div role="group" aria-label="Reading order">'+
+      [["route","Suggested reading order"],["az","Title A–Z"],["hours","Shortest first"]].map(([id,label])=>
+        '<button type="button" data-club-sort="'+id+'" aria-pressed="'+(id===mode)+'">'+label+'</button>').join("")+
+      '</div><label><input type="checkbox" id="remaining"'+(remaining?" checked":"")+'> Hide finished</label></div>'+
+      '<p class="route-intro">The numbers trace a path from accessible prose to more demanding forms. Short, layered books break up the longer reads.</p>'+
+      '<ol class="club-grid">'+clubShelf(year,readingSnapshots.get("club")?.state.books || {},mode,remaining)+'</ol>' :
+      '<p class="tracker-empty">Your '+year+' collection is ready for its first book.</p>')+'</div>'+footer()+'</section>';
+  }
+  const index = list.findIndex(item => item.id === identifier);
+  if (index<0) return missing();
+  const item = list[index];
+  const guideLink = item.guide ? href(book(item.guide),
+    "Read the full guide →", "button") : "";
+  const facts = '<div class="solo-facts">'+meta([item.scope,'About '+item.roundedPages+' pages',durationText(item)].filter(Boolean).join(' · '))+
+    meta(scoreLabel('difficulty',item.difficulty)+' · '+scoreLabel('depth',item.depth))+
+    href(item.url || "#/sources/"+item.source,"Reference edition","text-link")+'</div>';
+  const adjacent = [list[index-1],list[index+1]].map((other,i) => other ?
+    href("#/club/"+year+"/"+other.id,(i ? "Next → " : "← Previous · ")+other.title,"text-link") : "").join("");
+  return '<section class="wrap club-log" data-work="'+s(identifier)+'"><div class="club-back">'+
+    href("#/club/"+year,"← WC Book Club "+year,"text-link")+'</div><div class="log-layout"><aside>'+folio(item.cover)+facts+
+    '</aside><div class="log-copy">'+pageHead('Suggested reading order · '+(index+1)+' / '+list.length,item.title)+
+    '<div class="log-author">'+byline(works.get(item.guide))+'</div>'+tagsFor(works.get(item.guide))+
+    bookBadges(item.guide)+'<p class="log-note">'+s(item.note)+'</p>'+guideLink+
+    '<div class="tracker-body" data-tracker-scope="club">'+unavailableTracker()+'</div>'+
+    '<nav class="adjacent" aria-label="Suggested reading order">'+adjacent+'</nav></div></div>'+footer()+'</section>';
+}

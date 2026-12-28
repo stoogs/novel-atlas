@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="A literary exhibition through an unranked collection of remarkable books.">
+  <title>The Novel Atlas</title>
+  <link rel="stylesheet" href="./atlas.css">
+  <script defer src="./data.js"></script>
+  <meta name="referrer" content="no-referrer">
+  <script defer src="./storage.js"></script>
+  <script defer src="./tracker.js"></script>
+  <script defer src="./connections.js"></script>
+  <script defer src="./atlas.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top" id="top">
+    <a class="brand" href="#/" aria-label="The Novel Atlas home"><span class="seal" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand-name">The Novel Atlas</span></a>
+    <form class="top-search" id="top-search" role="search" aria-label="Quick catalogue search">
+      <input id="top-query" type="search" aria-label="Search books and authors" aria-controls="quick-results" placeholder="Find a book or author…" autocomplete="off">
+      <div class="quick-results" id="quick-results" hidden></div>
+    </form>
+    <nav aria-label="Main navigation"><a href="#/library">Library</a><a href="#/lists">Lists</a><a href="#/influences">Influences</a><a href="#/tracker">Tracker</a><a href="#/club">WC Book Club</a><a href="#/paths">Reading paths</a><a href="#/tour">Guided tour</a><a href="#/sources">Sources</a></nav>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <noscript><p class="noscript">Enable JavaScript to open the offline catalogue and guides.</p></noscript>
+</body>
+</html>
