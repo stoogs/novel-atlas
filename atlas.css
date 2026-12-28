@@ -1180,3 +1180,245 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
  .reader .cluster:has(.paper-switch){gap:4px 10px}
  .reader .cluster .orbit-return{order:3;flex:1 0 100%}
 }
+
+/* A compact reading desk. Keep space around the art, not above the controls. */
+@media(min-width:761px){:root{--header-height:56px}}
+body{font-size:1.08rem;line-height:1.36}
+h2{font-size:clamp(1.45rem,2.1vw,2rem);letter-spacing:-.025em}
+h3{font-size:1.35rem}
+.page-head,.directory .page-head,.genealogy .page-head,.tracker-page .page-head{padding-block:18px 12px}
+.page-head h1,.log-copy .page-head h1,.comparison h1,.book .reader h1{font-size:clamp(1.94rem,3.15vw,2.8rem);line-height:1.04;letter-spacing:-.035em;margin:4px 0}
+.page-head p{max-width:85ch}
+.page-head>p:not(.eyebrow){font-size:1.03rem}
+.eyebrow{font-size:.66rem}
+.discovery-nav{padding-top:12px}
+.discovery-nav+.page-head{padding-top:10px}
+.tracker-tabs{padding-block:7px}
+.tracker-page .tracker-body{margin-block:10px 24px}
+.local-note{margin-top:9px}
+.tracker-body h3,.shelf-head h2,.genealogy .influence-card h3,.record-copy h3{font-size:1.29rem}
+.tracker-card,.future-forms form{padding:10px 12px}
+.tracker-card summary,details summary{padding-block:8px;font-size:1.06rem}
+.personal-shelf{margin-top:10px;gap:15px}
+.shelf-art{height:184px}
+.shelf-art .folio,.manual-spine{height:151px}
+.tree-tools,.lineage-summary{margin-bottom:10px}
+.tree-tools select,.filter-fields input,.filter-fields select,.filter-hint select{min-height:33px;padding:5px 9px;font-size:.81rem}
+.tree-center{padding:14px}
+.tree-center h2{margin-block:3px}
+.lineage-route{margin-top:9px}
+.branches{padding:9px 0 15px;gap:2vw}
+.branches h2,.paths-grid h2,.author-selection h2,.collection-tile h2,.draw-head h2,.other-links h2,.series-links h2{font-size:clamp(1.36rem,2vw,1.8rem);line-height:1.07;letter-spacing:-.025em;margin:4px 0 8px}
+.genealogy .influence-card{padding:10px 13px}
+.genealogy .influence-card p:not(.eyebrow),.paths-grid li p,.paths-grid article>p{font-size:1rem}
+.paths-grid{gap:12px;margin:6px 0 16px}
+.paths-grid article{padding:12px}
+.paths-grid li>a{font-size:1.18rem}
+.paths-grid .orbit-option{margin:8px 0}
+.paths-grid ol{margin-block:10px}
+.author-selection{margin-top:14px}
+.author-filters{margin:9px 0 16px}
+.author-filters a{padding:6px 11px}
+.title-row{padding:9px 0;gap:12px}
+.row-title,.card-body b,.club-item h3,.pick h3{font-size:1.28rem}
+.title-row .record-art{width:50px;height:68px}
+.collection-grid{margin-top:16px;gap:12px}
+.collection-tile{padding:13px 15px;gap:14px}
+.collection-art{min-height:82px}
+.collection-art img{width:min(44%,57px)}
+.club-hero .wrap{padding-block:13px 16px}
+.club-hero h1{font-size:clamp(2.4rem,4vw,3.8rem);margin:4px 0 10px}
+.club-progress progress{height:4px}
+.club-tools{margin-top:4px}
+.club-tools button,.club-tools label{padding-block:11px;font-size:.83rem}
+.route-intro{font-size:1rem;margin:10px 0}
+.club-caption{padding-top:8px}
+.club-item h3{margin:6px 0 3px}
+.club-grid{gap:18px 15px}
+.club-note{font-size:1rem;margin-top:5px}
+.attributes,.club-guide{margin-top:7px;padding-top:5px}
+.club-back{padding-block:12px}
+.log-layout aside{padding:20px 15px}
+.log-copy .tracker-body{padding-top:10px;margin-top:12px}
+.filters{padding:9px 0}
+.filter-fields{gap:7px}
+.filter-fields label{gap:2px}
+.filter-hint,.filter-bottom{margin-top:7px}
+.filters .advanced{margin-block:5px}
+.advanced summary{padding-block:5px}
+.results{padding:10px 0 28px}
+.orbit-option,.genealogy .orbit-option{margin:0 0 10px}
+.genealogy .orbit-option{margin-top:10px}
+.open-orbit{padding:4px 12px}
+.card-body{padding-top:8px}
+.grid{gap:18px 12px}
+.book .reader{font-size:clamp(1.025rem,1.22vw,1.115rem);line-height:1.39;padding-top:15px}
+.book .reader .essay{line-height:1.46}
+.reader .byline{font-size:1.19rem}
+.reader .invite{font-size:1.045em;line-height:1.38;margin:9px 0}
+.reader .book-meta{margin:8px 0;padding:5px 0}
+.reader .origin-line{margin:7px 0 12px}
+.reader .essay h2,.reader .reading-advice h2{font-size:1.3em;margin:.68em 0 .22em}
+.reader .essay p+p,.reading-advice p+p{margin-top:.48em}
+.reader .book-badges{margin-top:7px}
+.book .gallery .glance{font-size:.79rem;line-height:1.3}
+@media(min-width:901px) and (min-height:660px){
+ .book .reader{padding-inline:max(2.6vw,calc((100% - 790px)/2))}
+ .book .gallery{padding-top:13px}
+ .jacket-tools{margin:6px 0 2px}
+ .jacket-profile dd{font-size:clamp(.88rem,1.12vw,1rem)}
+}
+@media(min-width:1100px){
+ .filters{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center}
+ .filters>.filter-fields,.filter-bottom{grid-column:1/-1}
+ .filters .filter-hint{margin-top:4px}
+ .filters .advanced{margin:0;border-bottom:0}
+ .filters .advanced[open]{grid-column:1/-1}
+ .filters #sort-note{margin-top:3px;grid-column:1/-1}
+ .club-hero .wrap{position:relative}
+ .club-hero .years{position:absolute;left:45%;top:calc(50% - 17px)}
+}
+@media(max-width:600px){
+ .page-head,.directory .page-head,.genealogy .page-head{padding-block:13px 9px}
+ .page-head h1,.log-copy .page-head h1,.book .reader h1{font-size:1.8rem}
+ .page-head>p:not(.eyebrow){font-size:.97rem}
+ .club-tools button{font-size:clamp(.68rem,3.1vw,.78rem)}
+ .club-tools label{padding:5px 0}
+ .book .reader .cluster:has(.paper-switch){gap:5px 8px}
+ .book .reader .cluster:has(.paper-switch) .text-link{font-size:.71rem}
+ .book .reader .byline{font-size:1.12rem}
+ .reader .paper-switch{font-size:.71rem;padding:4px 7px}
+ .collection-tile{padding:10px}
+ .tree-tools{gap:6px}
+ .tree-tools select{margin:4px 0}
+ .filters #sort-note{font-size:.71rem}
+ .filter-bottom .button{font-size:.71rem;padding:5px 8px}
+ .filter-bottom .cluster{gap:6px}
+}
+
+/* The starting row stays in order while the constellation follows each selection. */
+.trail-note{border-top:1px solid #e6dfff30;padding-top:9px;min-height:65px;font:400 .83rem/1.39 var(--sans);color:#e1dbf2;overflow-wrap:anywhere;max-width:58ch}
+.trail-note button,.trail-note b,.trail-note a{font:600 .81rem/1.35 var(--sans);color:var(--mint);background:none;border:0;padding:0;max-width:100%;text-align:left}
+.trail-note button,.trail-note b{margin-right:5px}
+.trail-note button:hover{text-decoration:underline;text-underline-offset:3px}
+.trail-hint{color:#c3b9dd}
+.fan .trail-note{visibility:hidden}
+.orbit-tools .resume-guide{margin:0;max-width:30%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.77rem}
+.orbit-tools{padding-top:10px;gap:13px}
+.orbit-tools button{height:26px}
+.orbit-text{padding-top:4px}
+.cosmos .orbit-title{font-size:clamp(2.15rem,min(var(--size),5.45cqw,8svh),5.4rem);margin:12px 0 6px}
+.cosmos .focus-blurb{font-size:clamp(1.12rem,min(1.64cqw,2.8svh),1.58rem);line-height:1.27;margin:15px 0}
+.orbit-actions{margin-top:15px}
+.orbit-actions .read-guide{padding:12px 20px;font-size:.86rem}
+.orbit-actions button{width:40px;height:40px}
+.orbit-marks{min-height:27px;margin:1px 0 4px;justify-content:start}
+.orbit-marks:empty{display:none}
+.orbit-actions:has(+.orbit-marks:empty){margin-bottom:12px}
+.orbit-tray{padding:12px 0 15px}
+.orbit-strip button{height:clamp(43px,min(5.2cqw,8svh),78px)}
+@media(min-width:761px){
+ .landing-shelf{display:flex;align-items:center;gap:18px;height:82px;max-width:1640px;width:100%;padding-inline:5%}
+ .landing-shelf .draw-head{display:grid;gap:3px;margin:0;flex:none}
+ .landing-shelf .draw-head h2{font-size:1.3rem;margin:0}
+ .landing-shelf .shelf-reel{padding:4px 0;gap:12px;scrollbar-width:thin}
+ .landing-shelf .shelf-reel a{display:grid;grid-template-columns:39px minmax(0,1fr);grid-template-rows:1fr 1fr;width:168px;column-gap:8px;text-align:left;align-items:center}
+ .landing-shelf .shelf-reel .folio,.landing-shelf .manual-spine{grid-column:1;grid-row:1/3;height:56px;margin:0;width:39px;font-size:.64rem;padding:0}
+ .landing-shelf .shelf-reel .cover-mark{grid-column:2;grid-row:1;margin:0;justify-content:start;max-height:34px;overflow:auto}
+ .landing-shelf .shelf-reel a>span:last-child{grid-column:2;grid-row:2;font-size:.9rem}
+ .landing-shelf+.discover{--shelf-h:82px}
+ .discover{--stage:calc(100svh - var(--header-height) - var(--shelf-h,0px) - 84px - clamp(43px,8svh,78px))}
+ .discover .orbit-layout{min-height:clamp(335px,var(--stage),820px);padding:4px 0 10px}
+ .discover .star-map{max-width:calc((var(--stage) - 15px) * 1.17)}
+ .embedded .star-map{max-width:min(100%,65svh)}
+ .embedded .orbit-layout{padding-block:4px}
+ .embedded .orbit-title{font-size:clamp(1.98rem,4.2cqw,3.7rem)}
+}
+@media(min-width:761px) and (max-height:800px){
+ .cosmos .orbit-title{font-size:clamp(2rem,min(var(--size),4.6cqw,7.3svh),3.7rem);margin:8px 0 5px}
+ .cosmos .focus-by,.cosmos .focus-by .author-link{font-size:1.36rem}
+ .cosmos .focus-blurb{margin:11px 0;font-size:1.12rem}
+ .orbit-actions{margin-top:12px}
+ .trail-note{font-size:.8rem;min-height:57px}
+}
+@container(max-width:735px){
+ .orbit-inner{padding:0 4%}
+ .orbit-layout{padding-top:6px}
+ .orbit-text,.embedded .orbit-text{padding:12px 0 0}
+ .orbit-tools{gap:7px;flex-wrap:wrap}
+ .orbit-tools .resume-guide{order:3;max-width:100%;margin-right:auto;line-height:1.1}
+ .cosmos .orbit-title{margin:6px 0 4px;font-size:clamp(1.8rem,8.35cqw,3rem)}
+ .cosmos .focus-blurb{margin:9px 0;font-size:1.055rem}
+ .orbit-actions{margin-top:10px}
+ .trail-note{min-height:42px;padding:6px 0 8px;font-size:.79rem}
+ .orbit-strip{gap:10px 6px}
+ .orbit-strip button{height:clamp(40px,11cqw,58px)}
+ .star-map{width:min(92%,380px,52svh)}
+ .orbit-tray{padding:10px 0 14px}
+}
+@media(min-width:1100px){
+ .grid{grid-template-columns:repeat(auto-fill,minmax(167px,1fr))}
+ .filters:has(#selections:empty) .filter-bottom{grid-column:2;grid-row:auto;margin-top:3px;gap:0}
+ .filters:has(#selections:empty) #sort-note{grid-column:1;padding-right:10px}
+ .filters:has(#selections:empty) #selections{display:none}
+}
+@media(min-width:761px) and (max-height:790px){
+ .discover .orbit-text{padding-right:0}
+ .discover .orbit-title{font-size:clamp(1.95rem,min(var(--size),4.3cqw,7svh),3.4rem)}
+ .landing-shelf+.discover .orbit-title{font-size:clamp(1.8rem,min(var(--size),3.55cqw,6.1svh),3rem);margin-block:6px 3px}
+ .discover .focus-blurb{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;max-width:48ch}
+ .landing-shelf+.discover .focus-blurb{font-size:1.04rem;-webkit-line-clamp:4;margin-block:8px}
+ .discover .orbit-actions{margin-top:9px}
+ .discover .orbit-marks{min-height:23px;margin-bottom:1px}
+ .discover .trail-note{min-height:48px;padding-top:6px}
+ .discover .orbit-actions .read-guide{padding-block:10px}
+}
+@media(max-width:760px){
+ .landing-shelf{display:flex;align-items:center;gap:10px;padding-block:4px}
+ .landing-shelf .draw-head{margin:0;gap:3px;flex:none;display:grid}
+ .landing-shelf .draw-head h2{font-size:1.13rem;margin:0}
+ .landing-shelf .draw-head .text-link{font-size:.68rem}
+ .landing-shelf .shelf-reel{padding:0;gap:8px}
+ .landing-shelf .shelf-reel a{width:72px}
+ .landing-shelf .shelf-reel .folio,.landing-shelf .manual-spine{height:45px;margin:0}
+ .landing-shelf .shelf-reel a>span:last-child{font-size:.74rem;display:block;width:100%;text-overflow:ellipsis;white-space:nowrap}
+ .landing-shelf .shelf-reel .cover-mark{margin:0;min-height:0}
+ .orbit-tools .resume-guide{order:0;max-width:24%;font-size:.7rem}
+ .orbit-tools:has(.resume-guide) strong{display:none}
+ .discover .star-map{width:min(87%,38svh,360px)}
+ .discover .orbit-strip{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:10px;justify-content:start;padding-block:5px 9px;scrollbar-width:thin}
+ .discover .orbit-strip button{flex:none;width:33px;height:49px}
+ .discover .orbit-tray{padding-block:6px}
+ .discover .orbit-strip button[aria-pressed=true]:after{inset:106% 0 auto}
+ .discover .focus-blurb{font-size:1rem;margin:7px 0}
+ .discover .orbit-actions .read-guide{padding:10px 14px;font-size:.81rem}
+ .discover .orbit-actions button{height:36px;width:36px}
+ .discover .orbit-actions{margin-top:7px}
+ .discover .orbit-marks{min-height:22px;margin-bottom:1px}
+ .discover .orbit-kicker{line-height:1.2}
+ .discover .trail-note{min-height:0}
+}
+@media(min-width:761px) and (max-width:1099px){
+ .filters:has(#selections:empty) #selections{display:none}
+ .filters>.filter-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .filters .filter-fields .search-label{grid-column:auto}
+}
+@media(min-width:761px) and (max-height:690px){
+ .discover .orbit-strip button{height:43px}
+ .discover .trail-note{font-size:.76rem}
+ .landing-shelf+.discover .orbit-title{font-size:1.88rem}
+}
+@media(max-width:735px){
+ .discover .orbit-inner{display:grid;grid-template-columns:minmax(0,1fr)}
+ .discover .orbit-layout{display:contents}
+ .discover .star-map{margin-block:6px 9px}
+ .discover .orbit-tray{grid-row:3;padding:3px 0;border-bottom:1px solid var(--rule)}
+ .discover .orbit-text{grid-row:4;justify-self:center;padding-block:10px 6px}
+ .landing-shelf .shelf-reel a{width:109px;display:grid;grid-template-columns:31px minmax(0,1fr);grid-template-rows:1fr auto;gap:2px 6px;text-align:left}
+ .landing-shelf .shelf-reel .folio,.landing-shelf .shelf-reel .manual-spine{grid-column:1;grid-row:1/3;width:31px}
+ .landing-shelf .shelf-reel .cover-mark{grid-column:2;grid-row:1;justify-content:start}
+ .landing-shelf .shelf-reel a>span:last-child{grid-column:2;grid-row:2}
+ .discover .orbit-strip{padding:5px 0 7px}
+ .discover .orbit-strip button{height:44px;width:30px}
+ .orbit-tools .resume-guide{max-width:22%}
+}
