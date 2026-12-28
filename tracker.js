@@ -57,6 +57,35 @@ function refreshMarks(){
   for(const node of document.querySelectorAll("[data-mark]")) node.innerHTML=markText(node.dataset.mark);
 }
 
+// Quick saves use the personal queue and the same revision check as the tracker,
+// even when the explorer is embedded in the independent WC reading list.
+function quickFuture(id){
+  if(!localTracker)return "";
+  const snapshot=readingSnapshots.get("tracker");
+  if(!snapshot)return '<span class="small">Tracker unavailable</span>';
+  const status=snapshot.state.books[id]?.status||"unread";
+  if(status==="future")return '<span class="future-added" role="status">✓ In Future reading</span>';
+  if(status!=="unread")return "";
+  return '<div class="quick-future tracker-body" data-quick-id="'+s(id)+'"><form data-reading-action="queue">'+
+    '<input type="hidden" name="work" value="'+s(id)+'">'+
+    '<button type="submit" class="save-future" aria-label="Add '+s(title(id))+' to Future reading">＋ Future reading</button></form>'+
+    trackerNotice()+'</div>';
+}
+function showQuickSave(id,state){
+  for(const item of document.querySelectorAll(".quick-future")){
+    if(item.dataset.quickId===id)item.outerHTML=quickFuture(id);
+  }
+  // Update the visible list separately so the current trail and any unsaved
+  // manual-entry form remain exactly where the reader left them.
+  for(const tab of ["future","all"]){
+    const list=document.querySelector('[data-tracker-tab="'+tab+'"] .tracker-list');
+    if(!list)continue;
+    const temp=document.createElement("div");
+    temp.innerHTML=trackerRows(state,tab);
+    list.replaceWith(temp.querySelector(".tracker-list"));
+  }
+}
+
 function bookBadges(id) {
   return localTracker ? '<div class="tracker-body book-badges" data-badges="'+s(id)+'"></div>' : "";
 }
@@ -441,6 +470,8 @@ async function applyReadingAction(state, form, submitter) {
       break;
     case "queue": {
       const chosen = fields.get("work");
+      if(form.closest(".quick-future") && (state.books[chosen]?.status||"unread")!=="unread")
+        throw new Error("This book already has a reading status. Open its guide to change it.");
       (state.books[chosen] ??= emptyBook()).status = "future";
       break;
     }
@@ -494,6 +525,10 @@ document.addEventListener("submit", async event => {
     });
     readingSnapshots.set(scope,saved);
     refreshMarks();
+    if(body.dataset.quickId){
+      showQuickSave(body.dataset.quickId,saved.state);
+      return;
+    }
     if (!body.dataset.badges) refreshBadges();
     if (body.isConnected) {
       fillTracker(body);

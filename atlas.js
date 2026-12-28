@@ -774,6 +774,152 @@ quickSearch.addEventListener("submit",event => {
 window.addEventListener("hashchange", closeQuickSearch);
 
 
+/* The mixed recommendations retain their editorial ranking. Specific filters
+   search every guide, including matches outside the original eleven. */
+const orbitKinds={
+  all:"All connections",theme:"Theme",style:"Writing style",writers:"Author influences",
+  genre:"Genre",lens:"Literary lens",author:"Same author",series:"Series",
+  path:"Reading path",guide:"Guide pairings",contact:"Author contacts"
+};
+const lensCache=new Map();
+function orbitMatches(id){
+  if(lensCache.has(id))return lensCache.get(id);
+  const a=works.get(id);
+  const byKind=Object.fromEntries(Object.keys(orbitKinds).map(k=>[k,[]]));
+  byKind.all=data.related[id];
+  const evidence=new Map();
+  data.influences.forEach((edge,i)=>{
+    if(edge.earlier===a.authorId||edge.later===a.authorId){
+      const other=edge.earlier===a.authorId?edge.later:edge.earlier;
+      if(!evidence.has(other))evidence.set(other,[]);
+      evidence.get(other).push([isParallel(edge)?"contact":"writers",i]);
+    }
+  });
+  const facets=key=>({...data.orbitFacets[key],lens:works.get(key).lenses,genre:works.get(key).genres});
+  const base=facets(id);
+  const pairs=new Map(guide(id).links.map(x=>[x.id,id]));
+  const groups=[];
+  for(const series of data.series)if(series.members.includes(id))groups.push(["series",series.name,series.members]);
+  for(const path of data.readingPaths)if(path.stops.some(x=>x.id===id))groups.push(["path",path.name,path.stops.map(x=>x.id)]);
+  const ranked=[];
+  for(const other of guideIds){
+    if(id===other)continue;
+    const b=works.get(other), theirs=facets(other);
+    const proofs=[];
+    for(const k of Object.keys(base)){
+      for(const value of base[k])if(theirs[k].includes(value))proofs.push([k,value]);
+    }
+    if(a.authorId && a.authorId===b.authorId)proofs.push(["author",a.authorId]);
+    if(pairs.has(other))proofs.push(["guide",id]);
+    else if(guide(other).links.some(link=>link.id===id))proofs.push(["guide",other]);
+    for(const [kind,name,ids] of groups)if(ids.includes(other))proofs.push([kind,name]);
+    proofs.push(...(evidence.get(b.authorId)||[]));
+    if(!proofs.length)continue;
+    const pos=byKind.all.findIndex(t=>t[0]===other);
+    ranked.push({other,proofs,rank:pos<0?proofs.length:100-pos});
+  }
+  ranked.sort((x,y)=>y.rank-x.rank || title(x.other).localeCompare(title(y.other)));
+  for(const {other,proofs} of ranked){
+    for(const [kind,key] of proofs)byKind[kind].push([other,kind==="contact"?"writers":kind,key]);
+  }
+  lensCache.set(id,byKind);
+  return byKind;
+}
+function distinctEdges(edges){
+  const seen=new Set();
+  return edges.filter(([to])=>!seen.has(to)&&seen.add(to));
+}
+function lensView(id,trail){
+  const groups=orbitMatches(id);
+  const kind=trail.filter||"all";
+  const values=groups[kind];
+  const topics=new Map();
+  if(["theme","style","genre","lens","series","path"].includes(kind)){
+    for(const edge of values){
+      if(!topics.has(edge[2]))topics.set(edge[2],[]);
+      topics.get(edge[2]).push(edge);
+    }
+  }
+  if(!topics.has(trail.topic))trail.topic="";
+  const result=distinctEdges(topics.get(trail.topic)||values);
+  const pages=Math.max(1,Math.ceil(result.length/11));
+  trail.page=(trail.page||0)%pages;
+  const options=Object.entries(orbitKinds).map(([k,name])=>{
+    const count=distinctEdges(groups[k]).length;
+    return '<option value="'+k+'"'+(kind===k?' selected':'')+'>'+s(name)+(k==="all"?"":" · "+count)+'</option>';
+  }).join("");
+  const topicOptions=Array.from(topics).sort(([a],[b])=>a.localeCompare(b)).map(([topic,edges])=>
+    '<option value="'+s(topic)+'"'+(topic===trail.topic?' selected':'')+'>'+s(topic)+' · '+edges.length+'</option>').join("");
+  const control='<select data-filter-kind aria-label="Filter connections">'+options+'</select>'+
+    (topics.size>1?'<select data-filter-topic aria-label="Narrow connections"><option value="">All matches</option>'+topicOptions+'</select>':"")+
+    (pages>1?'<button type="button" data-more-matches aria-label="Next set of connections">'+(trail.page+1)+' / '+pages+' →</button>':"");
+  const edges=result.slice(trail.page*11,trail.page*11+11);
+  const message=!result.length?'No shared matches here. <button type="button" data-clear-lens>Show all connections</button>':
+    kind==="all"?"":s(orbitKinds[kind])+' · '+result.length+(result.length===1?' match':' matches')+
+    (topics.size===1?' · '+s(topics.keys().next().value):'');
+  return {control,edges,message};
+}
+function redrawLens(el,action){
+  const trail=trails.get(orbitKey(el.getAttribute("aria-label")));
+  if(action==="more")trail.page++;
+  else{
+    trail.page=0;
+    trail.topic=action==="topic"?el.querySelector("[data-filter-topic]").value:"";
+    trail.filter=action==="reset"?"all":el.querySelector("[data-filter-kind]").value;
+  }
+  orbitMove(el,0,false,false,"filter");
+  el.querySelector(action==="more"?"[data-more-matches]":action==="topic"?"[data-filter-topic]":"[data-filter-kind]")?.focus({preventScroll:true});
+}
+document.addEventListener("change",event=>{
+  if(event.target.matches("[data-filter-kind],[data-filter-topic]"))
+    redrawLens(event.target.closest(".cosmos"),event.target.matches("[data-filter-kind]")?"kind":"topic");
+});
+
+/* Keep the actual hit targets still. A pointer-transparent layer lets the
+   enlarged jacket cross the centre without stealing clicks or focus. */
+let lastSelection;
+document.addEventListener("pointerdown",event=>{
+  if(event.target.closest(".satellite,.orbit-strip button"))lastSelection={x:event.clientX,y:event.clientY};
+  else lastSelection=null;
+});
+function clearPreview(el){
+  delete el.dataset.previewId;
+  el.classList.remove("previewing");
+  el.querySelector(".peek-cover").replaceChildren();
+  el.querySelector(".peek-copy").replaceChildren();
+}
+function previewBook(event){
+  const button=event.target.closest(".satellite,.orbit-strip button");
+  if(!button || !button.isConnected || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget)))return;
+  if(event.type==="pointermove" && lastSelection){
+    if(Math.hypot(event.clientX-lastSelection.x,event.clientY-lastSelection.y)<6)return;
+    lastSelection=null;
+  }
+  const el=button.closest(".cosmos");
+  if(event.type==="focusout"||event.type==="pointerout"){clearPreview(el);return;}
+  if(event.pointerType==="touch" || (event.type==="focusin" && !button.matches(":focus-visible")))return;
+  if(el.dataset.previewId && el.dataset.previewId===button.dataset.previewBook)return;
+  const from=el.dataset.centre;
+  const edge=button.hasAttribute("data-neighbour")?visibleLinks(el)[Number(button.dataset.neighbour)]:null;
+  const id=edge?edge[0]:el.dataset.ids.split(" ")[Number(button.dataset.star)];
+  if(!id||id===from){clearPreview(el);return;}
+  el.dataset.previewId=button.dataset.previewBook=id;
+  const w=works.get(id);
+  const reason=edge?whyRelated(from,edge):lengthText(readingLength(id));
+  el.querySelector(".peek-cover").innerHTML=thumb(id);
+  el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview · Select cover to open'+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
+    '<div class="peek-title">'+s(w.title)+'</div><div class="peek-by">'+s(w.author||"Collective work")+'</div>'+
+    '<p class="peek-excerpt">'+invitation(id,true)+'</p><p class="peek-reason">'+s(reason)+'</p>';
+  el.classList.add("previewing");
+  const copy=el.querySelector(".peek-copy");
+  const bounds=()=>copy.getBoundingClientRect();
+  const top=el.querySelector(".orbit-tools").getBoundingClientRect().bottom+3;
+  const bottom=el.querySelector(".orbit-actions").getBoundingClientRect().top;
+  if(bounds().top<top || bounds().bottom>bottom)copy.querySelector(".peek-excerpt").hidden=true;
+  if(bounds().top<top || bounds().bottom>bottom)copy.querySelector(".peek-title").style.fontSize="1.55rem";
+}
+for(const type of ["focusin","focusout","pointermove","pointerout"])document.addEventListener(type,previewBook);
+
 /* One explorer for the home draw or any ordered set of catalogue records.
    Only the current starting row and related covers are rendered. */
 const orbitMemory = new Map();
@@ -800,8 +946,7 @@ function trailNote(history){
   return '<button type="button" data-retrace aria-label="Back to '+s(title(from))+'">← '+s(title(from))+'</button> '+
     '<span>'+s(whyRelated(from,edge))+'</span> '+proof;
 }
-function relatedMoons(id){
-  const links=data.related[id];
+function relatedMoons(id,links){
   return links.map((edge,k)=>{
     const label=title(edge[0])+" · "+whyRelated(id,edge);
     return moon(edge[0],k,links.length,0,'data-neighbour="'+k+'"',label,k+1);
@@ -882,7 +1027,7 @@ function orbitScene(ids,n,homePage,year,id){
     links:href(book(id),"Read the guide ↗","button read-guide")+(item?href("#/club/"+year+"/"+item.id,"Journal","text-link"):"")
   };
 }
-function orbitButtons(ids,n,id){
+function orbitButtons(ids,n,id,lens){
   const slice=orbitSlice(ids,n);
   const others=slice.filter(i=>i!==n);
   const count=others.length;
@@ -890,7 +1035,7 @@ function orbitButtons(ids,n,id){
     const offset=(index-n+slice.length)%slice.length;
     const side=offset<=slice.length/2?offset:offset-slice.length;
     return moon(ids[index],k,count,side,'data-star="'+index+'"',title(ids[index]),index+1);
-  }).join(""):relatedMoons(id);
+  }).join(""):relatedMoons(id,lens.edges);
   const strip=slice.map(index=>'<button type="button" data-star="'+index+'" aria-pressed="'+(index===n)+'" aria-label="Select '+s(title(ids[index]))+
     '" title="'+s(title(ids[index]))+'">'+thumb(ids[index])+'</button>').join("");
   return {moons,strip};
@@ -902,25 +1047,35 @@ function orbitMarkup(ids,name,homePage,year=""){
   orbitMemory.set(orbitKey(name),ids[n]);
   const trail=trailFor(orbitKey(name),ids[n]);
   const id=fanMode?ids[n]:centre(trail);
-  const scene=orbitScene(ids,n,homePage,year,id), buttons=orbitButtons(ids,n,id);
+  const lens=lensView(id,trail);
+  const scene=orbitScene(ids,n,homePage,year,id), buttons=orbitButtons(ids,n,id,lens);
   const pages=ids.length>12;
   return '<section class="cosmos dark '+(homePage?'discover':'embedded')+(fanMode?' fan':'')+'" data-index="'+n+'" data-centre="'+s(id)+'" data-ids="'+s(ids.join(" "))+'" aria-label="'+s(name)+'">'+
     '<div class="orbit-inner"><div class="orbit-tools"><strong>'+s(name)+'</strong>'+
     (homeDraw && works.has(resume)?href(book(resume),"Resume "+title(resume)+" ↗","resume-guide"):"")+
     (active==="orbit" && homePage?href(book(ids[0]),"← Guide","text-link"):"")+
-    '<div class="mode-pair">'+
+    '<div class="orbit-filters">'+lens.control+'</div><div class="mode-pair">'+
     '<button type="button" data-mode="orbit" aria-pressed="'+!fanMode+'">Orbit</button><button type="button" data-mode="fan" aria-pressed="'+fanMode+'">Gallery</button></div>'+
     (homeDraw?'<button type="button" data-draw>Shuffle twelve ↻</button>':'')+'</div>'+
-    '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+buttons.moons+'</div><div class="sun">'+scene.art+'</div></div>'+
-    '<div class="orbit-text"><div class="focus-copy" aria-live="polite" aria-atomic="true">'+scene.copy+'</div>'+
+    '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+buttons.moons+'</div><div class="sun">'+scene.art+'</div><div class="peek-cover" aria-hidden="true"></div></div>'+
+    '<div class="orbit-text"><div class="copy-stage"><div class="focus-copy" aria-live="polite" aria-atomic="true">'+scene.copy+'</div><aside class="peek-copy" aria-live="polite"></aside></div>'+
     '<div class="orbit-actions"><div class="guide-actions">'+scene.links+'</div>'+
     '<button type="button" data-turn="-1" aria-label="Previous novel">←</button><button type="button" data-turn="1" aria-label="Next novel">→</button></div>'+
-    '<div class="orbit-marks">'+coverMark(id)+'</div><div class="trail-note" aria-live="polite">'+trailNote(trail.steps)+'</div></div></div>'+
+    '<div class="orbit-marks">'+coverMark(id)+quickFuture(id)+'</div><div class="trail-note" aria-live="polite">'+lensNote(trail,lens)+'</div></div></div>'+
     '<div class="orbit-tray">'+(pages?'<button type="button" data-batch="-1" aria-label="Previous group">‹</button>':'<span>'+(homeDraw?'Start here':homePage?'First circle':'In order')+'</span>')+
     '<div class="orbit-strip">'+buttons.strip+'</div>'+(pages?'<button type="button" data-batch="1" aria-label="Next group">›</button>':'<span class="orbit-count">'+orbitNumber(n+1)+' / '+orbitNumber(ids.length)+'</span>')+
     '</div></div></section>';
 }
+function lensNote(trail,lens){
+  return (lens.message?'<span class="lens-result">'+lens.message+'</span> ':"")+
+    (trail.steps.length||!lens.message?trailNote(trail.steps):"");
+}
+function visibleLinks(el){
+  const trail=trails.get(orbitKey(el.getAttribute("aria-label")));
+  return lensView(el.dataset.centre,trail).edges;
+}
 function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
+  clearPreview(el);
   const option=el.closest(".orbit-option"), ids=el.dataset.ids.split(" ");
   const current=Number(el.dataset.index);
   let next=absolute?step:current+step;
@@ -933,12 +1088,17 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   const trail=trailFor(key,ids[n]);
   let source;
   if(action==="follow"){
-    const from=centre(trail), edge=data.related[from][step];
-    trail.steps.push({from,edge});
+    const from=centre(trail), edge=visibleLinks(el)[step];
+    trail.steps.push({from,edge,filter:trail.filter,topic:trail.topic,page:trail.page});
+    trail.page=0;
     source=el.querySelector('[data-neighbour="'+step+'"]');
-  }else if(action==="back")trail.steps.pop();
+  }else if(action==="back"){
+    const {filter,topic,page}=trail.steps.pop();
+    Object.assign(trail,{filter,topic,page});
+  }
   else if(action==="seed"){
     trail.steps=[];
+    trail.page=0;
     source=el.querySelector('.satellite[data-star="'+n+'"]');
   }
   const id=fanMode?ids[n]:centre(trail);
@@ -946,9 +1106,11 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   if(!option && !active) featured=n;
   orbitMemory.set(key,ids[n]);
   const scene=orbitScene(ids,n,!option,option?.dataset.year,id);
-  const buttons=orbitButtons(ids,n,id);
+  const lens=lensView(id,trail);
+  const buttons=orbitButtons(ids,n,id,lens);
+  el.querySelector(".orbit-filters").innerHTML=lens.control;
   el.dataset.centre=id;
-  el.querySelector(".trail-note").innerHTML=trailNote(trail.steps);
+  el.querySelector(".trail-note").innerHTML=lensNote(trail,lens);
   const focus=el.contains(document.activeElement)?document.activeElement:null;
   const refocus=focus?.closest(".orbit-strip,.moons,.sun,.focus-copy,.guide-actions");
   el.dataset.index=n;
@@ -964,7 +1126,7 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   }
   el.querySelector(".focus-copy").innerHTML=scene.copy;
   el.querySelector(".guide-actions").innerHTML=scene.links;
-  el.querySelector(".orbit-marks").innerHTML=coverMark(id);
+  el.querySelector(".orbit-marks").innerHTML=coverMark(id)+quickFuture(id);
   el.querySelector(".orbit-strip").innerHTML=buttons.strip;
   const strip=el.querySelector(".orbit-strip");
   const selected=strip.querySelector("[aria-pressed=true]");
@@ -1019,6 +1181,8 @@ document.addEventListener("click",event=>{
     home.scrollIntoView();
     home.querySelector(".focus-art").focus({preventScroll:true});
   } else if(el){
+    if(target.hasAttribute("data-more-matches"))redrawLens(el,"more");
+    if(target.hasAttribute("data-clear-lens"))redrawLens(el,"reset");
     if(target.hasAttribute("data-neighbour")) orbitMove(el,Number(target.dataset.neighbour),false,false,"follow");
     if(target.hasAttribute("data-retrace")) orbitMove(el,0,false,false,"back");
     if(target.hasAttribute("data-star")) orbitMove(el,Number(target.dataset.star),false,true);
@@ -1050,19 +1214,6 @@ document.addEventListener("keydown",event=>{
     orbitMove(el,event.key==="ArrowLeft"?-1:1);
   }
 });
-// Hover or keyboard focus previews a reason. Touch follows the link and leaves it visible.
-function showReason(event){
-  const button=event.target.closest("[data-neighbour]");
-  if(!button || !button.isConnected || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget)) || (event.type==="pointerover" && event.pointerType==="touch"))return;
-  const el=button.closest(".cosmos"), note=el.querySelector(".trail-note");
-  const edge=data.related[el.dataset.centre][Number(button.dataset.neighbour)];
-  if(event.type==="focusin"||event.type==="pointerover"){
-    note.innerHTML="<b>"+s(title(edge[0]))+"</b> "+s(whyRelated(el.dataset.centre,edge));
-  }else{
-    note.innerHTML=trailNote(trails.get(orbitKey(el.getAttribute("aria-label"))).steps);
-  }
-}
-for(const type of ["focusin","focusout","pointerover","pointerout"])document.addEventListener(type,showReason);
 let swipe;
 document.addEventListener("touchstart",event=>{
   const el=event.target.closest(".star-map");
