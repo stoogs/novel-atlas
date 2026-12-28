@@ -270,7 +270,7 @@ function trackerRows(state, tab) {
   const guidance = future && entries.some(item => data.readings[item.id])
     ? '<h3>Suggested reading order</h3>'+meta("Starts with easier books, then compares effort and the slower reading estimate. Greater depth breaks ties.")
     : "";
-  return entries.length ? guidance+'<ol class="tracker-list">'+entries.map((item,index) => {
+  return entries.length ? guidance+orbitOption(entries.map(x=>x.id),trackerTabs[tab])+'<ol class="tracker-list">'+entries.map((item,index) => {
     const last = Object.values(item.record?.reads || {}).at(-1);
     const tags = [item.record ? readingStatus[item.record.status] : "Added by you",
       !future && holdingLabels[state.holdings?.[item.id]?.status],
@@ -298,8 +298,9 @@ function shelfRows(state, tab) {
   const shopping = tab==="shopping";
   const holdings = Object.entries(state.holdings || {}).filter(([,entry]) =>
     entry.status === (shopping ? "buy" : "owned"));
-  const cards = holdings.map(([id,entry]) => ({id,work:works.get(id) || entry}))
-    .sort((a,b)=>a.work.title.localeCompare(b.work.title,"en")).map(({id,work})=>{
+  const ordered = holdings.map(([id,entry]) => ({id,work:works.get(id) || entry}))
+    .sort((a,b)=>a.work.title.localeCompare(b.work.title,"en"));
+  const cards = ordered.map(({id,work})=>{
       const known = works.has(id);
       const art = known ? '<a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>' :
         '<div class="manual-spine" aria-hidden="true">'+s(work.title.slice(0,80))+'</div>';
@@ -314,7 +315,7 @@ function shelfRows(state, tab) {
   const count = holdings.length;
   return '<div class="shelf-head"><h2>'+trackerTabs[tab]+' <span>'+count+'</span></h2>'+
     '<button class="button outline" type="button" data-add-title>+ Add book</button></div>'+
-    (cards ? '<ul class="personal-shelf">'+cards+'</ul>' :
+    orbitOption(ordered.map(x=>x.id),trackerTabs[tab])+(cards ? '<ul class="personal-shelf">'+cards+'</ul>' :
       '<p class="tracker-empty">'+(shopping ? 'Choose <strong>To buy</strong> on a book page or add a title below.' :
       'Choose <strong>Owned</strong> on a book page or add a title below.')+'</p>');
 }
@@ -359,6 +360,7 @@ function fillTracker(body) {
       '<button type="button" class="button outline" data-tracker-export>Export backup</button>'+
       '<form data-reading-action="import"><label>Backup file<input type="file" name="backup" accept=".json,application/json" required></label>'+
       '<button type="submit" class="button">Import backup</button></form></details>';
+    restoreOrbits(body);
   }
 }
 
@@ -560,7 +562,8 @@ function clubShelf(year, books, mode, remaining) {
   });
   if (mode === "az") list.sort((a,b) => a.title.localeCompare(b.title,"en"));
   if (mode === "hours") list.sort((a,b) => a.maxHours-b.maxHours || a.rank-b.rank);
-  const cards = list.filter(item => !remaining || !item.done).map(item =>
+  const visible = list.filter(item => !remaining || !item.done);
+  const cards = visible.map(item =>
     '<li class="club-item"><a href="#/club/'+year+'/'+item.id+'" aria-label="'+s(item.title)+'">'+
     coverMark(item.guide)+'<div class="plinth"><span class="ordinal">'+String(item.rank).padStart(2,"0")+'</span>'+
     folio(item.cover)+'<span class="enter" aria-hidden="true">↗</span></div>'+
@@ -571,7 +574,8 @@ function clubShelf(year, books, mode, remaining) {
     '<div class="attributes">'+s(scoreLabel("difficulty",item.difficulty))+' · '+s(scoreLabel("depth",item.depth))+'</div>'+
     '<p class="club-note">'+s(item.note)+'</p><div class="club-guide">'+href(book(item.guide),"Reading guide →","text-link")+
     href("#/club/"+year+"/"+item.id,"Journal","text-link")+'</div>'+tagsFor(works.get(item.guide))+'</div></li>').join("");
-  return cards || '<li class="tracker-empty">You’ve finished this collection.</li>';
+  return orbitOption(visible.map(item=>item.guide),"WC "+year,year)+
+    '<ol class="club-grid">'+(cards || '<li class="tracker-empty">You’ve finished this collection.</li>')+'</ol>';
 }
 
 function updateClub(body, books) {
@@ -580,10 +584,11 @@ function updateClub(body, books) {
   const done = list.filter(({id}) => books[id] && (books[id].status === "finished" || recordedFinish(books[id]))).length;
   body.querySelector(".club-count").textContent = done+" of "+list.length+" readings completed";
   body.querySelector("progress").value = done;
-  const mode = body.querySelector("[aria-pressed=true]").dataset.clubSort;
+  const mode = body.querySelector("[data-club-sort][aria-pressed=true]").dataset.clubSort;
   const remaining = body.querySelector("#remaining").checked;
   clubViews.set(year,{mode,remaining});
-  body.querySelector(".club-grid").innerHTML = clubShelf(year,books,mode,remaining);
+  body.querySelector(".club-results").innerHTML = clubShelf(year,books,mode,remaining);
+  restoreOrbits(body);
 }
 
 document.addEventListener("click",event => {
@@ -614,7 +619,7 @@ function clubPage(year, identifier) {
         '<button type="button" data-club-sort="'+id+'" aria-pressed="'+(id===mode)+'">'+label+'</button>').join("")+
       '</div><label><input type="checkbox" id="remaining"'+(remaining?" checked":"")+'> Hide finished</label></div>'+
       '<p class="route-intro">The numbers trace a path from accessible prose to more demanding forms. Short, layered books break up the longer reads.</p>'+
-      '<ol class="club-grid">'+clubShelf(year,readingSnapshots.get("club")?.state.books || {},mode,remaining)+'</ol>' :
+      '<div class="club-results">'+clubShelf(year,readingSnapshots.get("club")?.state.books || {},mode,remaining)+'</div>' :
       '<p class="tracker-empty">Your '+year+' collection is ready for its first book.</p>')+'</div>'+footer()+'</section>';
   }
   const index = list.findIndex(item => item.id === identifier);

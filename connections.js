@@ -58,7 +58,7 @@ function listsPage(key,edit){
     (group.year?href("#/club/"+group.year,"Open club tracker →","button"):"")+
     (group.ids.length?'<button class="button outline" data-filter-list="'+s(key)+'">Filter in library</button>':"")+
     (group.personal?href(listsUrl(key)+"/edit","Edit list","text-link"):"")+'</div>'+
-    (group.ids.length?'<ol class="title-list">'+group.ids.map(id=>listRow(works.get(id),key)).join("")+'</ol>':meta("No catalogue books yet."))+
+    orbitOption(group.ids,group.name)+(group.ids.length?'<ol class="title-list">'+group.ids.map(id=>listRow(works.get(id),key)).join("")+'</ol>':meta("No catalogue books yet."))+
     (group.pending?.length?'<h2>Waiting for a match</h2><ul>'+group.pending.map(t=>'<li>'+s(t)+'</li>').join("")+'</ul>':"")+
     '</section>'+footer();
 }
@@ -74,7 +74,7 @@ function authorShelf(id,key){
   return '<div class="author-selection"><h2>'+(current?s(current.name):"Selected works, by publication")+'</h2>'+
     '<nav class="author-filters" aria-label="Author lists">'+chip("","All books",all.length)+
     groups.map(([k,g])=>chip(k,g.name,all.filter(w=>w.lists.includes(k)).length)).join("")+'</nav>'+
-    '<ul class="title-list">'+items.map(w=>listRow(w,key)).join("")+'</ul></div>';
+    orbitOption(items.map(w=>w.id),"Author shelf")+'<ul class="title-list">'+items.map(w=>listRow(w,key)).join("")+'</ul></div>';
 }
 // These are relationships with no claim about the direction of influence.
 const parallelKinds=new Set(["Critical comparison","Correspondence","Public dispute","Teaching colleagues","Literary contact"]);
@@ -113,6 +113,7 @@ function influencesPage(selected){
   const chain=path(id,true).reverse().slice(0,-1).concat(path(id,false));
   const route=chain.length<2?'':'<nav class="lineage-route" aria-label="One path through the tree">'+chain.map(a=>
     '<a href="'+influenceUrl(a)+'"'+(a===id?' aria-current="page"':'')+'>'+s(name(a))+'</a>').join('<span aria-hidden="true">→</span>')+'</nav>';
+  const trail=chain.flatMap(author=>guideIds.filter(wid=>works.get(wid).authorId===author));
   const incoming=branch(edges.filter(e=>e.later===id));
   const outgoing=branch(edges.filter(e=>e.earlier===id));
   const other=branch(all.filter(e=>isParallel(e)&&(e.earlier===id||e.later===id)));
@@ -123,6 +124,7 @@ function influencesPage(selected){
     '<div class="tree-tools"><label class="label">Explore a writer <select id="focus-author">'+options+'</select></label>'+
     meta(connected.size+' writers · '+all.length+' documented connections')+'</div>'+
     '<div class="tree-center">'+eyebrow("In focus")+'<h2>'+s(name(id))+'</h2>'+href(person(id),"Books & lists →","text-link")+route+'</div>'+
+    (route?orbitOption(trail,"Books along this influence path"):"")+
     (incoming||outgoing?'<div class="branches">'+
       (incoming?'<section><h2>← Earlier voices</h2>'+incoming+'</section>':'')+
       (outgoing?'<section><h2>Later readers →</h2>'+outgoing+'</section>':'')+'</div>':'')+

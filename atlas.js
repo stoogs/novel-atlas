@@ -43,7 +43,7 @@ const openSections = new Map();
 history.scrollRestoration = "manual";
 
 function persist() {
-  try { localStorage.setItem(storeKey, JSON.stringify({shelf,resume,positions:Object.fromEntries(readingPositions)})); } catch {}
+  try { localStorage.setItem(storeKey, JSON.stringify({shelf,resume,paper:paperMode,fan:fanMode,positions:Object.fromEntries(readingPositions)})); } catch {}
 }
 
 const s = value => String(value ?? "").replace(/[&<>"']/g, symbol => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[symbol]));
@@ -137,7 +137,7 @@ function mountArt(){
       const rx=110*Math.cos(a),ry=186*Math.sin(a);
       const vx=153*Math.sin(a+.5),vy=-146*Math.cos(a+.25);
       const light=Math.pow(.5+.5*Math.cos(13*u-1.1+t*.6),3);
-      ctx.strokeStyle='rgba('+Math.floor(22+80*light)+','+Math.floor(58+100*light)+',255,'+(.48+.32*light)+')';
+      ctx.strokeStyle='rgba('+Math.floor(136+65*light)+','+Math.floor(102+130*light)+',255,'+(.32+.45*light)+')';
       ctx.lineWidth=1.25;
       ctx.beginPath();
       ctx.moveTo(cx-rx-vx,cy-ry-vy);
@@ -218,14 +218,6 @@ function invitation(id,short=false){
   const sentences=Array.from(new Intl.Segmenter("en",{granularity:"sentence"}).segment(intro),x=>x.segment);
   return s(sentences[0].length<55 ? sentences.slice(0,2).join("") : sentences[0]);
 }
-function spotlight(){
-  const id=picks[featured], w=works.get(id);
-  return '<a class="focus-art" href="'+book(id)+'" aria-label="Open '+s(w.title)+'">'+coverMark(id)+folio(id)+'</a>'+
-    '<div class="focus-copy">'+eyebrow('Discover · '+String(featured+1).padStart(2,"0")+' / 12')+
-    '<h1>'+href(book(id),w.title)+'</h1><p class="focus-by">'+byline(w)+' · '+s(publicationDate(w))+'</p>'+
-    '<p class="focus-blurb">'+invitation(id)+'</p><div class="cluster">'+href(book(id),"Open guide →","button")+
-    '<span class="metadata">'+durationText(readingLength(id))+' · '+s(scoreLabel("difficulty",data.readings[id].difficulty))+'</span></div></div>';
-}
 function shelfLanding(){
   const state=readingSnapshots.get("tracker")?.state;
   const owned=Object.entries(state?.holdings||{}).filter(([,h])=>h.status==="owned").reverse();
@@ -239,39 +231,16 @@ function shelfLanding(){
     }).join("")+'</div></section>';
 }
 function home(){
-  drawNovels();
+  if(!picks.length) drawNovels();
   const tiles=picks.map((id,i)=>'<article class="pick"><a href="'+book(id)+'">'+coverMark(id)+
     '<div class="pick-art">'+folio(id)+'</div><h3>'+s(title(id))+'</h3></a>'+
     '<div class="metadata">'+byline(works.get(id))+' · '+durationText(readingLength(id))+'</div>'+
     '<p>'+invitation(id,true)+'</p><button class="peek" data-peek="'+i+'">Preview ↑</button></article>').join("");
-  return shelfLanding()+'<section class="discover dark">'+sculpture()+
-    '<div class="wrap"><div class="spotlight" aria-live="polite">'+spotlight()+'</div>'+
-    '<div class="spot-controls"><button data-turn="-1" aria-label="Previous novel">←</button>'+
-    '<button data-turn="1" aria-label="Next novel">→</button><button data-draw>Shuffle twelve ↻</button>'+
-    (works.has(resume)?href(book(resume),"Resume "+title(resume),"resume-guide"):"")+'</div></div></section>'+
+  return shelfLanding()+orbitMarkup(picks,"Discover",true)+
     '<section class="wrap selection"><div class="draw-head"><h2>Twelve to explore</h2>'+href("#/library","Browse all novels","text-link")+
     '</div><div class="picks">'+tiles+'</div><div class="draw-head"><button class="button" data-draw>Another twelve ↻</button>'+
     href("#/compare","Compare two narrators","text-link")+'</div></section>'+footer();
 }
-document.addEventListener("click",event=>{
-  const target=event.target.closest("[data-turn],[data-peek],[data-draw],.brand");
-  if(!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  if(target.matches(".brand")){
-    if(active!=="")return;
-    event.preventDefault();
-    render();
-  } else if(target.matches("[data-draw]")){
-    render();
-    main.querySelector(".discover").scrollIntoView();
-  } else {
-    featured=target.hasAttribute("data-peek")?Number(target.dataset.peek):(featured+Number(target.dataset.turn)+12)%12;
-    main.querySelector(".spotlight").innerHTML=spotlight();
-    if(target.hasAttribute("data-peek")){
-      main.querySelector(".discover").scrollIntoView();
-      main.querySelector(".focus-art").focus({preventScroll:true});
-    }
-  }
-});
 
 function facet([id,label]){
   return '<label class="label" for="'+id+'">'+label+'<select id="'+id+'"></select></label>';
@@ -398,10 +367,11 @@ function results(resetPage=false, moveFocus=false){
   const listing = !found.length ? '<p>No matches. Remove a filter or try a different spelling.</p>' :
     groups ? authorTree(groups.slice(firstIndex,lastIndex)) :
     shelf.view==="grid" ? '<div class="grid">'+renders.join("")+'</div>' : '<ul class="list">'+renders.join("")+'</ul>';
-  document.getElementById("results").innerHTML=listing+(pages>1?
+  document.getElementById("results").innerHTML=orbitOption(found.map(x=>x.work.id),"Library results")+listing+(pages>1?
     '<nav class="pager" aria-label="Result pages"><button class="button outline" data-page="-1" '+(shelf.page<=1?"disabled":"")+
     '>Previous</button><span class="metadata">Page '+shelf.page+' of '+pages+'</span><button class="button outline" data-page="1" '+
     (shelf.page>=pages?"disabled":"")+'>Next</button></nav>':"");
+  restoreOrbits(document.getElementById("results"));
   if(moveFocus) {
     const first = document.querySelector("#results a");
     first?.focus();
@@ -474,7 +444,8 @@ function bookRoom(id){
     : meta(jacketLabel);
   const mobileThumb = cover ? '<button class="mobile-thumb" type="button" aria-label="View full cover">'+coverMark(id)+thumb(id)+'</button>' : '';
   const metadataLinks='<div class="origin-line">'+tagsFor(w)+clubLogs(w)+'</div>';
-  const heading = mobileThumb+'<div class="cluster">'+href("#/library","← Library","text-link")+'</div>'+
+  const heading = mobileThumb+'<div class="cluster">'+href("#/library","← Library","text-link")+orbitReturn(id)+
+    '<button type="button" class="paper-switch" title="Toggle paper reading mode" data-paper aria-pressed="'+paperMode+'">Paper</button></div>'+
     '<h1 id="book-title">'+s(w.title)+'</h1><p class="byline">'+name+'</p>'+bookBadges(id);
   const info = '<div class="book-meta metadata">'+[publicationDate(w),g?.setting,g?.form].filter(Boolean).map(x=>'<span>'+s(x)+'</span>').join("")+'</div>';
   const groups = data.series.filter(group=>group.members.includes(id));
@@ -486,7 +457,7 @@ function bookRoom(id){
   const jump = '<button type="button" class="log-jump" data-log-jump aria-controls="book-log">'+
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M16 5l3 3M9 15l4-1L22 5l-3-3-9 9z"/></svg>Reading log</button>';
   const readerStart='<section class="reader" tabindex="0" aria-labelledby="book-title">';
-  if(!g) return '<article class="book">'+panel+'<aside class="gallery">'+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
+  if(!g) return '<article class="book'+(paperMode?' paper':'')+'">'+panel+'<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
     (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
   const length=readingLength(id);
@@ -506,14 +477,14 @@ function bookRoom(id){
   const sections='<div class="essay">'+Object.entries(g.parts).slice(1,6).map(([label,text])=>
     '<section><h2>'+s(label)+'</h2>'+paragraphs(text.replace(/\n+/g,"\n\n"))+'</section>').join("")+'</div>';
   const notes='<section class="reading-advice"><h2>Reading notes and edition</h2>'+readingNotes(id)+'</section>';
-  const related = '<section class="links"><h3>Where next?</h3>'+g.links.map(link=>'<p>'+href(book(link.id),title(link.id))+
-    '<br>'+s(link.why)+'</p>').join("")+'<p><strong>For discussion</strong> '+s(g.parts.Discuss)+'</p></section>';
+  const related = '<section class="links"><h3>Where next?</h3>'+g.links.map(link=>'<p class="next-guide">'+thumb(link.id)+'<span>'+href(book(link.id),title(link.id))+
+    ' · '+s(works.get(link.id).author)+'<br>'+s(link.why)+'</span></p>').join("")+'<p><strong>For discussion</strong> '+s(g.parts.Discuss)+'</p></section>';
   const career = guideIds.filter(other=>works.get(other).authorId===w.authorId);
   const at=career.indexOf(id);
   const adjacent = [career[at-1],career[at+1]].filter(Boolean);
   const careerNav=adjacent.length?'<section class="links"><h3>By '+s(w.author)+'</h3>'+adjacent.map(workId=>
     '<p>'+href(book(workId),title(workId))+' · '+s(publicationDate(works.get(workId)))+'</p>').join("")+'</section>':"";
-  return '<article class="book">'+panel+'<aside class="gallery">'+coverMark(id)+folio(id)+
+  return '<article class="book'+(paperMode?' paper':'')+'">'+panel+'<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+
     '<div class="jacket-tools">'+estimate+jump+'</div>'+
     '<div class="jacket-profile">'+readingBands(id)+'</div>'+glance+'</aside>'+readerStart+
     heading+(localTracker ? mobileEstimate : "")+info+'<div class="invite">'+paragraphs(g.parts["Why open it?"])+'</div>'+
@@ -536,7 +507,7 @@ function pathsRoom(){
   return '<section class="wrap profile paths">'+pageHead("Reading paths","Find your next book",
     "Compare difficulty, effort and depth. Full-book times use a conservative pace and a named reference edition.")+
     '<div class="paths-grid">'+data.readingPaths.map(path=>'<article id="path-'+path.id+'"><h2>'+s(path.name)+'</h2>'+
-      '<p>'+s(path.intro)+'</p><ol>'+path.stops.map(stop=>'<li>'+thumb(stop.id)+href(book(stop.id),title(stop.id))+
+      '<p>'+s(path.intro)+'</p>'+orbitOption(path.stops.map(x=>x.id),path.name)+'<ol>'+path.stops.map(stop=>'<li>'+thumb(stop.id)+href(book(stop.id),title(stop.id))+
       '<p>'+s(stop.note)+'</p>'+readingProfile(stop.id)+'</li>').join("")+'</ol></article>').join("")+'</div>'+
     href("#/library","Browse by difficulty, effort or depth →","button")+'</section>'+footer();
 }
@@ -619,6 +590,7 @@ function render(initial=false){
   for(const detail of main.querySelectorAll("details:not(.spoiler)")){
     if(opened.includes(detail.firstElementChild.textContent)) detail.open=true;
   }
+  restoreOrbits();
   mountArt();
   syncTrackerPage();
   document.title=(pageName?pageName+" · ":"")+"The Novel Atlas";
@@ -795,4 +767,218 @@ quickSearch.addEventListener("submit",event => {
   else location.hash="#/library";
 });
 window.addEventListener("hashchange", closeQuickSearch);
+
+
+/* One explorer for the home draw or any ordered set of catalogue records.
+   Only the current dozen is rendered. The original source order is never mutated. */
+const orbitMemory = new Map();
+const orbitNumber = n => String(n).padStart(2,"0");
+let paperMode = !!saved.paper, fanMode = !!saved.fan;
+const orbitKey = name => lastRoute+"|"+name;
+
+let originOrbit;
+function orbitReturn(id){
+  const origin=originOrbit?.id===id?originOrbit.url:picks.includes(id)?"#/":null;
+  return origin?href(origin,"Return to orbit ↗","text-link orbit-return"):"";
+}
+function skyArt(){
+  const rings = Array.from({length:28},(_,i)=>
+    '<ellipse cx="350" cy="300" rx="'+(212+3.4*i)+'" ry="'+(151+3.2*i)+'" transform="rotate('+(-38+i*2.7)+' 350 300)"/>').join("");
+  const points = [[67,229],[213,86],[482,80],[608,151],[651,335],[553,481],[387,539],[144,477],[47,358]];
+  return '<svg class="sky" viewBox="0 0 700 600" preserveAspectRatio="none" aria-hidden="true" fill="none">'+
+    '<g stroke="currentColor" stroke-width=".66">'+rings+'</g><ellipse cx="350" cy="300" rx="305" ry="244" stroke="#ded5ff66"/>'+
+    points.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(i%3===0?3:1.9)+'" fill="'+(i%2?'#b2ffed':'#ebdfff')+'"/>').join("")+'</svg>';
+}
+function orbitOption(items,name,year=""){
+  const ids = [...new Set(items.filter(id=>works.has(id) && guide(id)))];
+  if(ids.length<2) return "";
+  return '<div class="orbit-option" data-name="'+s(name)+'" data-ids="'+s(ids.join(" "))+'" data-year="'+s(year)+'">'+
+    '<button type="button" class="open-orbit" aria-expanded="false"><span aria-hidden="true">✧</span> Explore in orbit <small>'+ids.length+' guides</small></button></div>';
+}
+function expandOrbit(el,open){
+  const button=el.querySelector(".open-orbit"), label=el.dataset.name;
+  button.setAttribute("aria-expanded",String(open));
+  button.firstElementChild.nextSibling.textContent=open?" Close orbit ":" Explore in orbit ";
+  el.querySelector(".cosmos")?.remove();
+  if(open) el.insertAdjacentHTML("beforeend",orbitMarkup(el.dataset.ids.split(" "),label,false,el.dataset.year));
+  else orbitMemory.delete(orbitKey(label));
+}
+function restoreOrbits(root=main){
+  root.querySelectorAll(".orbit-option").forEach(el=>{
+    if(orbitMemory.has(orbitKey(el.dataset.name))) expandOrbit(el,true);
+  });
+}
+function orbitSlice(ids,n){
+  const start = Math.floor(n/12)*12;
+  return ids.slice(start,start+12).map((_,i)=>start+i);
+}
+function orbitScene(ids,n,homePage,year){
+  const id=ids[n], w=works.get(id), item=data.club[year]?.find(x=>x.guide===id);
+  const length=item||readingLength(id), level=item||data.readings[id];
+  const heading=homePage?"h1":"h2";
+  const label=publicationDate(w);
+  const teaser = item?.note ? s(item.note) : invitation(id,true);
+  return {
+    art:'<a class="focus-art" aria-label="Open '+s(w.title)+'" href="'+book(id)+'">'+folio(id)+'</a>',
+    copy:'<div class="orbit-kicker">'+orbitNumber(n+1)+' / '+orbitNumber(ids.length)+'<i></i>'+s(label)+'</div>'+
+      '<'+heading+' class="orbit-title" style="--size:'+(w.title.length>46?3.5:w.title.length>24?4.4:5.7)+'vw">'+href(book(id),w.title)+'</'+heading+'>'+
+      '<p class="focus-by">'+byline(w)+'</p><p class="focus-blurb">'+teaser+'</p>'+
+      '<div class="orbit-meta"><span>~ '+length.roundedPages.toLocaleString()+' pages</span><span>'+durationText(length)+'</span><span>'+
+      s(scoreLabel("difficulty",level.difficulty))+'</span></div>'+
+      (item?.scope?meta(item.scope):""),
+    links:href(book(id),"Read the guide ↗","button read-guide")+(item?href("#/club/"+year+"/"+item.id,"Journal","text-link"):"")
+  };
+}
+function orbitButtons(ids,n){
+  const slice=orbitSlice(ids,n);
+  const others=slice.filter(i=>i!==n);
+  const count=others.length;
+  const moons=others.map((index,k)=>{
+    const t=-Math.PI/2+(k+.5)*2*Math.PI/count;
+    const offset=(index-n+slice.length)%slice.length;
+    const side=offset<=slice.length/2?offset:offset-slice.length;
+    const turn=Math.round(8*Math.sin(2*t+1));
+    const x=50+43*Math.cos(t), y=49+39*Math.sin(t);
+    const style='--x:'+x.toFixed(2)+'%;--y:'+y.toFixed(2)+'%;--twist:'+turn+'deg;--side:'+side+';--distance:'+Math.abs(side);
+    return '<button type="button" class="satellite'+(Math.abs(side)>2?' outer':'')+'" data-star="'+index+
+      '" aria-label="Preview '+s(title(ids[index]))+'" title="'+s(title(ids[index]))+'" style="'+style+'">'+thumb(ids[index])+'<small>'+orbitNumber(index+1)+'</small></button>';
+  }).join("");
+  const strip=slice.map(index=>'<button type="button" data-star="'+index+'" aria-pressed="'+(index===n)+'" aria-label="Select '+s(title(ids[index]))+
+    '" title="'+s(title(ids[index]))+'">'+thumb(ids[index])+'</button>').join("");
+  return {moons,strip};
+}
+function orbitMarkup(ids,name,homePage,year=""){
+  const prior=orbitMemory.get(orbitKey(name));
+  const n=homePage?featured:Math.max(ids.indexOf(prior),0);
+  orbitMemory.set(orbitKey(name),ids[n]);
+  const scene=orbitScene(ids,n,homePage,year), buttons=orbitButtons(ids,n);
+  const pages=ids.length>12;
+  return '<section class="cosmos dark '+(homePage?'discover':'embedded')+(fanMode?' fan':'')+'" data-index="'+n+'" aria-label="'+s(name)+'">'+
+    '<div class="orbit-inner"><div class="orbit-tools"><strong>'+s(name)+'</strong><div class="mode-pair">'+
+    '<button type="button" data-mode="orbit" aria-pressed="'+!fanMode+'">Orbit</button><button type="button" data-mode="fan" aria-pressed="'+fanMode+'">Gallery</button></div>'+
+    (homePage?'<button type="button" data-draw>Shuffle twelve ↻</button>':'')+'</div>'+
+    '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+buttons.moons+'</div><div class="sun">'+scene.art+'</div></div>'+
+    '<div class="orbit-text"><div class="focus-copy" aria-live="polite" aria-atomic="true">'+scene.copy+'</div>'+
+    '<div class="orbit-actions"><div class="guide-actions">'+scene.links+'</div>'+
+    '<button type="button" data-turn="-1" aria-label="Previous novel">←</button><button type="button" data-turn="1" aria-label="Next novel">→</button></div>'+
+    '<div class="orbit-marks">'+coverMark(ids[n])+'</div></div></div>'+
+    '<div class="orbit-tray">'+(pages?'<button type="button" data-batch="-1" aria-label="Previous group">‹</button>':'<span>In orbit</span>')+
+    '<div class="orbit-strip">'+buttons.strip+'</div>'+(pages?'<button type="button" data-batch="1" aria-label="Next group">›</button>':'<span class="orbit-count">'+orbitNumber(n+1)+' / '+orbitNumber(ids.length)+'</span>')+
+    '</div>'+(homePage && works.has(resume)?href(book(resume),"Resume "+title(resume)+" ↗","resume-guide"):"")+'</div></section>';
+}
+function orbitMove(el,step,fromBatch=false,absolute=false){
+  const option=el.closest(".orbit-option"), ids=option?option.dataset.ids.split(" "):picks;
+  const current=Number(el.dataset.index);
+  let next=absolute?step:current+step;
+  if(fromBatch){
+    const groups=Math.ceil(ids.length/12);
+    next=((Math.floor(current/12)+step+groups)%groups)*12;
+  }
+  const n=(next+ids.length)%ids.length;
+  if(n===current) return;
+  const source=el.querySelector('.satellite[data-star="'+n+'"]');
+  const from=source?.getBoundingClientRect();
+  if(!option) featured=n;
+  orbitMemory.set(orbitKey(option?.dataset.name||"Discover"),ids[n]);
+  const scene=orbitScene(ids,n,!option,option?.dataset.year);
+  const buttons=orbitButtons(ids,n);
+  const focus=el.contains(document.activeElement)?document.activeElement:null;
+  const refocus=focus?.closest(".orbit-strip,.moons,.sun,.focus-copy,.guide-actions");
+  el.dataset.index=n;
+  el.querySelector(".moons").innerHTML=buttons.moons;
+  el.querySelector(".sun").innerHTML=scene.art;
+  if(from?.width && !matchMedia("(prefers-reduced-motion: reduce)").matches){
+    const art=el.querySelector(".focus-art img");
+    const to=art.getBoundingClientRect();
+    const x=from.left+from.width/2-to.left-to.width/2;
+    const y=from.top+from.height/2-to.top-to.height/2;
+    art.animate([{transform:"translate("+x+"px,"+y+"px) scale(.38)"},{transform:"none"}],
+      {duration:420,easing:"cubic-bezier(.16,.76,.26,1)"});
+  }
+  el.querySelector(".focus-copy").innerHTML=scene.copy;
+  el.querySelector(".guide-actions").innerHTML=scene.links;
+  el.querySelector(".orbit-marks").innerHTML=coverMark(ids[n]);
+  el.querySelector(".orbit-strip").innerHTML=buttons.strip;
+  const count=el.querySelector(".orbit-count");
+  if(count) count.textContent=orbitNumber(n+1)+" / "+orbitNumber(ids.length);
+  if(refocus) el.querySelector(refocus.matches(".orbit-strip")?'.orbit-strip [aria-pressed=true]':'.focus-art').focus({preventScroll:true});
+}
+document.addEventListener("click",event=>{
+  const target=event.target.closest("button,a");
+  if(!target||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey) return;
+  const el=target.closest(".cosmos");
+  if(target.matches('a[href^="#/book/"]')){
+    originOrbit=el?{url:"#/"+lastRoute,id:target.hash.slice(7)}:null;
+    const tile=target.closest(".pick");
+    if(tile) featured=picks.indexOf(target.hash.slice(7));
+  }
+  if(target.matches(".brand,[data-draw]")){
+    originOrbit=null;
+    picks=[];
+    readingPositions.delete("");
+    if(active!=="")return;
+    event.preventDefault();
+    render();
+    if(!target.matches(".brand")){
+      main.querySelector(".discover").scrollIntoView();
+      main.querySelector(".discover [data-draw]").focus({preventScroll:true});
+    }
+  } else if(target.matches("[data-paper]")){
+    paperMode=!paperMode;
+    target.setAttribute("aria-pressed",String(paperMode));
+    target.closest(".book").classList.toggle("paper",paperMode);
+    persist();
+  } else if(target.matches(".open-orbit")){
+    const option=target.parentElement, open=target.getAttribute("aria-expanded")==="false";
+    expandOrbit(option,open);
+    if(open) option.scrollIntoView({block:"start"});
+  } else if(target.matches("[data-peek]")){
+    const home=main.querySelector(".discover");
+    orbitMove(home,Number(target.dataset.peek),false,true);
+    home.scrollIntoView();
+    home.querySelector(".focus-art").focus({preventScroll:true});
+  } else if(el){
+    if(target.hasAttribute("data-star")) orbitMove(el,Number(target.dataset.star),false,true);
+    if(target.hasAttribute("data-turn")) orbitMove(el,Number(target.dataset.turn));
+    if(target.hasAttribute("data-batch")) orbitMove(el,Number(target.dataset.batch),true);
+    if(target.hasAttribute("data-mode")){
+      fanMode=target.dataset.mode==="fan";
+      main.querySelectorAll(".cosmos").forEach(node=>{
+        node.classList.toggle("fan",fanMode);
+        node.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===target.dataset.mode)));
+      });
+      persist();
+    }
+  }
+});
+document.addEventListener("keydown",event=>{
+  if(event.defaultPrevented||event.ctrlKey||event.altKey||event.shiftKey||event.metaKey||event.target.closest("input,textarea,select,[contenteditable]")) return;
+  const el=event.target.closest(".cosmos")||event.target.closest(".orbit-option")?.querySelector(".cosmos")||
+    (["BODY","MAIN"].includes(event.target.tagName)?main.querySelector(".discover"):null);
+  if(!el||el.getBoundingClientRect().bottom<100)return;
+  if(event.key==="Escape"&&el.closest(".orbit-option")){
+    const option=el.closest(".orbit-option");
+    expandOrbit(option,false);
+    option.querySelector("button").focus();
+  }
+  if(["ArrowLeft","ArrowRight"].includes(event.key)){
+    event.preventDefault();
+    orbitMove(el,event.key==="ArrowLeft"?-1:1);
+  }
+});
+let swipe;
+document.addEventListener("touchstart",event=>{
+  const el=event.target.closest(".star-map");
+  swipe=el&&event.touches.length===1?{el,x:event.touches[0].clientX,y:event.touches[0].clientY}:null;
+},{passive:true});
+document.addEventListener("touchend",event=>{
+  if(!swipe)return;
+  const {el,x,y}=swipe;
+  swipe=null;
+  const dx=event.changedTouches[0].clientX-x,dy=event.changedTouches[0].clientY-y;
+  if(el.isConnected&&Math.abs(dx)>Math.max(42,Math.abs(dy)*1.6)){
+    if(event.cancelable)event.preventDefault();
+    orbitMove(el.closest(".cosmos"),dx<0?1:-1);
+  }
+},{passive:false});
 startAtlas();
