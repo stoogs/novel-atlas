@@ -192,30 +192,87 @@ function pageHead(label,heading,desc=""){
 }
 function footer(){
   return '<footer class="atlas-footer"><nav class="wrap footer-nav" aria-label="Footer navigation">'+
-    href("#/library","Library")+href("#/lists","Lists")+href("#/influences","Influences")+href("#/tracker","Tracker")+href("#/club","WC Book Club")+href("#/paths","Reading paths")+href("#/tour","Guided tour")+
+    href("#/library","Library")+href("#/lists","Lists")+href("#/influences","Influences")+href("#/tracker","Tracker")+href("#/club","WC Book Club")+href("#/paths","Reading paths")+
     href("#/sources","Sources")+'<button type="button" data-back-top>Back to top ↑</button></nav></footer>';
 }
 
-function home(){
-  const timelineIds = guideIds.filter(id => data.guides[id].year !== null);
-  const strip = timelineIds.map(id=>'<a href="'+book(id)+'">'+s(title(id))+'<small>'+s(publicationDate(works.get(id)))+'</small></a>').join("");
-  const resumeLink = works.has(resume) ? href(book(resume),"Resume "+title(resume),"text-link") :
-    resume.startsWith("tour/") ? href("#/"+resume,"Resume guided tour","text-link") : "";
-  const exhibit = (id,place) => '<a class="'+place+'" href="'+book(id)+'" aria-label="'+s(title(id))+'">'+folio(id,place)+'</a>';
-  return '<section class="hero dark">'+sculpture()+'<div class="hero-art">' +
-    exhibit("kazuo-ishiguro--the-remains-of-the-day","one") + exhibit("juan-rulfo--pedro-paramo","two") +
-    exhibit("toni-morrison--beloved","three")+'</div><div class="hero-inner">'+eyebrow("A guided reading · "+data.tour.minutes+" minutes")+
-    '<h1>What does a witness <em>leave out?</em></h1><p class="lede">Five novels on memory, responsibility and the stories a place can hold.</p>'+
-    '<div class="cluster">'+href("#/tour","Begin tour →","button")+href("#/library","Browse all novels","button outline")+
-    button("Surprise me","surprise")+'</div>'+(resumeLink ? '<p style="margin-top:17px">'+resumeLink+'</p>' : '')+
-    '<form class="hero-search" id="home-search" role="search">'+
-    '<input id="home-query" type="search" aria-label="Search the catalogue" placeholder="Title, author, theme or place">'+
-    '<button class="button">Search</button></form></div></section>'+
-    '<section class="timeline dark" aria-label="Pilot chronology"><div class="wrap timeline-inner">'+
-    '<div>'+eyebrow("Literary timeline")+'<h2>'+s(publicationDate(works.get(timelineIds[0])))+' – '+s(publicationDate(works.get(timelineIds.at(-1))))+'</h2></div><div class="timeline-strip">'+strip+'</div></div></section>'+
-    '<section class="wrap entrance-index"><p>'+listCount+' catalogue entries · '+guideIds.length+' reading guides</p>'+
-    href("#/library","Explore the library →","text-link")+href("#/paths","Find a reading path →","text-link")+'</section>'+footer();
+let picks=[], featured=0;
+const discoveryKey=storeKey+":last-twelve";
+function drawNovels(){
+  let last=picks;
+  try { last=JSON.parse(localStorage.getItem(discoveryKey)||"null") || last; } catch {}
+  const previous=new Set(Array.isArray(last) ? last.slice(0,12) : []);
+  const pool=guideIds.filter(id=>!previous.has(id) && /\bnovel\b/i.test(guide(id).form) &&
+    /^novel( candidate)?$/i.test(works.get(id).kind));
+  picks=[];
+  while(picks.length<12 && pool.length) {
+    const id=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
+    if(!picks.some(other=>works.get(other).authorId===works.get(id).authorId)) picks.push(id);
+  }
+  featured=0;
+  try { localStorage.setItem(discoveryKey,JSON.stringify(picks)); } catch {}
 }
+function invitation(id,short=false){
+  const intro=guide(id).parts["Why open it?"].replace(/\[[^\]]+\]/g,"").trim();
+  if(!short) return s(intro);
+  const sentences=Array.from(new Intl.Segmenter("en",{granularity:"sentence"}).segment(intro),x=>x.segment);
+  return s(sentences[0].length<55 ? sentences.slice(0,2).join("") : sentences[0]);
+}
+function spotlight(){
+  const id=picks[featured], w=works.get(id);
+  return '<a class="focus-art" href="'+book(id)+'" aria-label="Open '+s(w.title)+'">'+coverMark(id)+folio(id)+'</a>'+
+    '<div class="focus-copy">'+eyebrow('Discover · '+String(featured+1).padStart(2,"0")+' / 12')+
+    '<h1>'+href(book(id),w.title)+'</h1><p class="focus-by">'+byline(w)+' · '+s(publicationDate(w))+'</p>'+
+    '<p class="focus-blurb">'+invitation(id)+'</p><div class="cluster">'+href(book(id),"Open guide →","button")+
+    '<span class="metadata">'+durationText(readingLength(id))+' · '+s(scoreLabel("difficulty",data.readings[id].difficulty))+'</span></div></div>';
+}
+function shelfLanding(){
+  const state=readingSnapshots.get("tracker")?.state;
+  const owned=Object.entries(state?.holdings||{}).filter(([,h])=>h.status==="owned").reverse();
+  if(!owned.length) return "";
+  owned.sort(([a],[b])=>Number(state.books[b]?.status==="reading")-Number(state.books[a]?.status==="reading"));
+  return '<section class="landing-shelf wrap"><div class="draw-head"><h2>My shelf <small>'+owned.length+'</small></h2>'+
+    href("#/tracker/shelf","Manage shelf ↗","text-link")+'</div><div class="shelf-reel">'+owned.map(([id,item])=>{
+      const w=works.get(id);
+      return '<a href="'+(w?book(id):"#/tracker/shelf")+'">'+coverMark(id)+
+        (w?folio(id):'<div class="manual-spine">'+s(item.title)+'</div>')+'<span>'+s(w?.title||item.title)+'</span></a>';
+    }).join("")+'</div></section>';
+}
+function home(){
+  drawNovels();
+  const tiles=picks.map((id,i)=>'<article class="pick"><a href="'+book(id)+'">'+coverMark(id)+
+    '<div class="pick-art">'+folio(id)+'</div><h3>'+s(title(id))+'</h3></a>'+
+    '<div class="metadata">'+byline(works.get(id))+' · '+durationText(readingLength(id))+'</div>'+
+    '<p>'+invitation(id,true)+'</p><button class="peek" data-peek="'+i+'">Preview ↑</button></article>').join("");
+  return shelfLanding()+'<section class="discover dark">'+sculpture()+
+    '<div class="wrap"><div class="spotlight" aria-live="polite">'+spotlight()+'</div>'+
+    '<div class="spot-controls"><button data-turn="-1" aria-label="Previous novel">←</button>'+
+    '<button data-turn="1" aria-label="Next novel">→</button><button data-draw>Shuffle twelve ↻</button>'+
+    (works.has(resume)?href(book(resume),"Resume "+title(resume),"resume-guide"):"")+'</div></div></section>'+
+    '<section class="wrap selection"><div class="draw-head"><h2>Twelve to explore</h2>'+href("#/library","Browse all novels","text-link")+
+    '</div><div class="picks">'+tiles+'</div><div class="draw-head"><button class="button" data-draw>Another twelve ↻</button>'+
+    href("#/compare","Compare two narrators","text-link")+'</div></section>'+footer();
+}
+document.addEventListener("click",event=>{
+  const target=event.target.closest("[data-turn],[data-peek],[data-draw],.brand");
+  if(!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if(target.matches(".brand")){
+    if(active!=="")return;
+    event.preventDefault();
+    render();
+  } else if(target.matches("[data-draw]")){
+    render();
+    main.querySelector(".discover").scrollIntoView();
+  } else {
+    featured=target.hasAttribute("data-peek")?Number(target.dataset.peek):(featured+Number(target.dataset.turn)+12)%12;
+    main.querySelector(".spotlight").innerHTML=spotlight();
+    if(target.hasAttribute("data-peek")){
+      main.querySelector(".discover").scrollIntoView();
+      main.querySelector(".focus-art").focus({preventScroll:true});
+    }
+  }
+});
+
 function facet([id,label]){
   return '<label class="label" for="'+id+'">'+label+'<select id="'+id+'"></select></label>';
 }
@@ -415,7 +472,7 @@ function bookRoom(id){
     ? '<p class="metadata">'+href(cover.url,jacketLabel)+'</p>' : cover?.source
     ? '<p class="metadata">'+href("#/sources/"+cover.source,jacketLabel)+'</p>'
     : meta(jacketLabel);
-  const mobileThumb = cover ? '<button class="mobile-thumb" type="button" aria-label="View full cover">'+thumb(id)+'</button>' : '';
+  const mobileThumb = cover ? '<button class="mobile-thumb" type="button" aria-label="View full cover">'+coverMark(id)+thumb(id)+'</button>' : '';
   const metadataLinks='<div class="origin-line">'+tagsFor(w)+clubLogs(w)+'</div>';
   const heading = mobileThumb+'<div class="cluster">'+href("#/library","← Library","text-link")+'</div>'+
     '<h1 id="book-title">'+s(w.title)+'</h1><p class="byline">'+name+'</p>'+bookBadges(id);
@@ -429,9 +486,9 @@ function bookRoom(id){
   const jump = '<button type="button" class="log-jump" data-log-jump aria-controls="book-log">'+
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M16 5l3 3M9 15l4-1L22 5l-3-3-9 9z"/></svg>Reading log</button>';
   const readerStart='<section class="reader" tabindex="0" aria-labelledby="book-title">';
-  if(!g) return '<article class="book">'+panel+'<aside class="gallery">'+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
+  if(!g) return '<article class="book">'+panel+'<aside class="gallery">'+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
-    (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
+    (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
   const length=readingLength(id);
   const editionLink = length ? href("#/sources/"+length.source,"Reference edition","text-link") : "";
   const estimate = length ? '<div class="reading-estimate">'+
@@ -456,14 +513,14 @@ function bookRoom(id){
   const adjacent = [career[at-1],career[at+1]].filter(Boolean);
   const careerNav=adjacent.length?'<section class="links"><h3>By '+s(w.author)+'</h3>'+adjacent.map(workId=>
     '<p>'+href(book(workId),title(workId))+' · '+s(publicationDate(works.get(workId)))+'</p>').join("")+'</section>':"";
-  return '<article class="book">'+panel+'<aside class="gallery">'+folio(id)+
+  return '<article class="book">'+panel+'<aside class="gallery">'+coverMark(id)+folio(id)+
     '<div class="jacket-tools">'+estimate+jump+'</div>'+
     '<div class="jacket-profile">'+readingBands(id)+'</div>'+glance+'</aside>'+readerStart+
     heading+(localTracker ? mobileEstimate : "")+info+'<div class="invite">'+paragraphs(g.parts["Why open it?"])+'</div>'+
     metadataLinks+(localTracker ? "" : mobileEstimate)+
     '<div class="inline-profile">'+readingBands(id)+'</div>'+sections+
     notes+groupNotes+seriesReading(id)+log+
-    '<div class="mobile-facts">'+(cover?'<aside class="mobile-jacket">'+folio(id)+'</aside>':"")+glance+'</div>'+
+    '<div class="mobile-facts">'+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+'</aside>':"")+glance+'</div>'+
     '<section class="spoiler"><button class="button outline" id="spoiler-toggle" aria-expanded="false" aria-controls="spoiler-panel" data-book="'+id+
     '">Show spoiler analysis</button><div id="spoiler-panel" hidden></div></section>'+
     related+careerNav+attachment("Notes and sources · external references may contain spoilers",bibliography([...new Set([...g.refs,...(w.written?[w.written.source]:[]),...(length?[length.source]:[])])]))+footer()+'</section></article>';
@@ -485,29 +542,11 @@ function pathsRoom(){
 }
 function compare(){
   const c=data.comparison;
-  return '<section class="dark comparison"><div class="wrap">'+href("#/tour/2","← Tour stop 2","text-link")+
+  return '<section class="dark comparison"><div class="wrap">'+href("#/","← Discover","text-link")+
     pageHead("Side by side",c.title)+
-    '<div class="compare-grid">'+c.views.map(v=>'<article>'+folio(v.id)+href(book(v.id),title(v.id),"text-link")+
+    '<div class="compare-grid">'+c.views.map(v=>'<article>'+coverMark(v.id)+folio(v.id)+href(book(v.id),title(v.id),"text-link")+
       '<h3>'+s(v.heading)+'</h3>'+paragraphs(v.text)+'</article>').join("")+'</div>'+
     '<div class="prose">'+paragraphs(c.synthesis)+'<p><em>'+s(c.question)+'</em></p></div></div></section>'+footer();
-}
-function tourRoom(step){
-  const t=data.tour;
-  const entry=step>0 && step<=t.stops.length ? t.stops[step-1] : null;
-  const finalStep = step===t.stops.length+1;
-  const heading=entry ? title(entry[0]) : finalStep ? "After the last stop" : "Before you begin";
-  const nav=[["#/tour","Introduction"],...t.stops.map(([id],i)=>["#/tour/"+(i+1),title(id)]),["#/tour/6","Conclusion"]];
-  return '<section class="dark tour-hero"><div class="wrap">'+eyebrow("Guided reading · "+t.minutes+" minutes")+
-    '<h1>'+s(t.title)+'</h1><p class="metadata">'+t.stops.length+' stops · '+t.words.toLocaleString()+
-    ' words including the comparison · '+Math.floor(t.pauses/60)+' min '+t.pauses%60+' sec reflection</p></div></section>'+
-    '<div class="wrap tour-shell"><nav class="stop-nav" aria-label="Tour stops">'+nav.map(([url,name],i)=>
-      '<a href="'+url+'"'+(i===step?' aria-current="step"':'')+'>'+s(i>0&&i<6?i+". "+name:name)+'</a>').join("")+'</nav>'+
-    '<section class="tour-reading">'+(entry?eyebrow("Stop "+step+" of "+t.stops.length):"")+'<h2>'+s(heading)+'</h2>'+
-    '<div class="prose">'+paragraphs(entry ? entry[1] : finalStep ? t.end : t.intro)+'</div>'+
-    '<div class="cluster">'+(step>0?href(step===1?"#/tour":"#/tour/"+(step-1),"← Previous","button outline"):"")+
-    (step===2?href("#/compare","Compare the two narrators","button outline"):"")+
-    (entry?href(book(entry[0]),"Open book guide","button outline"):"")+
-    href(finalStep?"#/library":"#/tour/"+(step+1),finalStep?"Browse the library":step===0?"Begin →":"Continue →","button")+'</div></section></div>'+footer();
 }
 function sources(target){
   const chosen = data.sources[target];
@@ -549,10 +588,6 @@ function render(initial=false){
     main.innerHTML=library();
     pageName="Library";
     results();
-  }else if(route==="tour" && (/^[1-6]$/.test(id) || !id)){
-    main.innerHTML=tourRoom(Number(id));
-    pageName=data.tour.title;
-    if(id) resume="tour/"+id;
   }else if(route==="tracker" && (!id || Object.hasOwn(trackerTabs,id))){
     main.innerHTML=trackerPage(id || "reading");
     pageName="Reading tracker";

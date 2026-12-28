@@ -32,6 +32,31 @@ function bookAnchor(id) {
 const holdingLabels = {"":"Set ownership", owned:"Owned", unowned:"Not owned", buy:"To buy"};
 const progressLabel = status => status === "future" ? "To read" : readingStatus[status || "unread"];
 
+function markText(id){
+  const state=readingSnapshots.get("tracker")?.state, record=state?.books[id];
+  const status=record?.status || (state?.future[id] ? "future" : "");
+  const holding=state?.holdings?.[id]?.status;
+  const last=Object.values(record?.reads||{}).at(-1);
+  const tags=[];
+  if(status==="finished" || (record && recordedFinish(record))) tags.push(["finished","Read"]);
+  if(status && status!=="finished" && status!=="unread") tags.push([status,progressLabel(status)]);
+  if(!tags.length && works.has(id)) tags.push(["unread","Unread"]);
+  if(holding) tags.push([holding,holdingLabels[holding]]);
+  if(last?.rating) tags.push(["rated","★ "+last.rating.toFixed(1)]);
+  const club=readingSnapshots.get("club")?.state.books;
+  if(club) for(const entry of clubEntries(id)){
+    const st=club[entry.id]?.status;
+    if(st && st!=="unread") tags.push(["wc","WC "+entry.year.slice(-2)+" · "+progressLabel(st)]);
+  }
+  return tags.map(([key,label])=>'<span class="mark-'+key+'">'+s(label)+'</span>').join("");
+}
+function coverMark(id){
+  return localTracker ? '<span class="cover-mark" data-mark="'+s(id)+'">'+markText(id)+'</span>' : "";
+}
+function refreshMarks(){
+  for(const node of document.querySelectorAll("[data-mark]")) node.innerHTML=markText(node.dataset.mark);
+}
+
 function bookBadges(id) {
   return localTracker ? '<div class="tracker-body book-badges" data-badges="'+s(id)+'"></div>' : "";
 }
@@ -122,6 +147,7 @@ async function loadTracker(body) {
     if (club) await club;
     if (body.isConnected) {
       fillTracker(body);
+      refreshMarks();
       if (body.closest("#book-log")) refreshBadges();
     }
   } catch {
@@ -167,8 +193,8 @@ function readingFields(record = {}) {
     '<label>Start date<input type="date" name="start" value="'+s(record.start)+'"></label>'+
     '<label>Finish date<input type="date" name="finish" value="'+s(record.finish)+'"></label>'+
     '<label>Rating<select name="rating"><option value="">Unrated</option>'+
-    [1,2,3,4,5].map(number => '<option value="'+number+'"'+(record.rating === number ? ' selected' : '')+
-        '>'+number+' / 5</option>').join("")+'</select></label></div>';
+    Array.from({length:41},(_,i)=>(10+i)/10).map(number => '<option value="'+number+'"'+(record.rating === number ? ' selected' : '')+
+        '>'+number.toFixed(1)+' / 5</option>').join("")+'</select></label></div>';
 }
 
 function confirmRemove(label) {
@@ -249,7 +275,7 @@ function trackerRows(state, tab) {
     const tags = [item.record ? readingStatus[item.record.status] : "Added by you",
       !future && holdingLabels[state.holdings?.[item.id]?.status],
       last?.start ? "Started "+last.start : "", last?.finish ? "Finished "+last.finish : "",
-      last?.rating ? last.rating+" / 5" : ""].filter(Boolean);
+      last?.rating ? last.rating.toFixed(1)+" / 5" : ""].filter(Boolean);
     const name = item.record ? href(book(item.id),item.title) : s(item.title);
     const profile = data.readings[item.id], length = readingLength(item.id);
     const basis = !future ? "" : profile && length
@@ -278,7 +304,7 @@ function shelfRows(state, tab) {
       const art = known ? '<a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>' :
         '<div class="manual-spine" aria-hidden="true">'+s(work.title.slice(0,80))+'</div>';
       const status = known ? progressLabel(state.books[id]?.status) : state.future[id] ? "To read" : "Added by you";
-      return '<li><div class="shelf-art">'+art+'</div><div class="shelf-caption">'+
+      return '<li>'+coverMark(id)+'<div class="shelf-art">'+art+'</div><div class="shelf-caption">'+
         '<div class="shelf-state">'+status+'</div><h3>'+(known ? href(book(id),work.title) : s(work.title))+'</h3>'+
         '<div class="metadata">'+(known ? byline(work) : s(work.author))+'</div></div>'+
         '<form data-reading-action="hold" data-item="'+s(id)+'">'+
@@ -465,6 +491,7 @@ document.addEventListener("submit", async event => {
       method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
     });
     readingSnapshots.set(scope,saved);
+    refreshMarks();
     if (!body.dataset.badges) refreshBadges();
     if (body.isConnected) {
       fillTracker(body);
@@ -535,7 +562,7 @@ function clubShelf(year, books, mode, remaining) {
   if (mode === "hours") list.sort((a,b) => a.maxHours-b.maxHours || a.rank-b.rank);
   const cards = list.filter(item => !remaining || !item.done).map(item =>
     '<li class="club-item"><a href="#/club/'+year+'/'+item.id+'" aria-label="'+s(item.title)+'">'+
-    '<div class="plinth"><span class="ordinal">'+String(item.rank).padStart(2,"0")+'</span>'+
+    coverMark(item.guide)+'<div class="plinth"><span class="ordinal">'+String(item.rank).padStart(2,"0")+'</span>'+
     folio(item.cover)+'<span class="enter" aria-hidden="true">↗</span></div>'+
     '<div class="club-caption"><div class="club-line"><span class="status-dot '+item.status+'">'+
     readingStatus[item.status]+'</span><span>'+durationText(item)+'</span></div>'+
@@ -601,7 +628,7 @@ function clubPage(year, identifier) {
   const adjacent = [list[index-1],list[index+1]].map((other,i) => other ?
     href("#/club/"+year+"/"+other.id,(i ? "Next → " : "← Previous · ")+other.title,"text-link") : "").join("");
   return '<section class="wrap club-log" data-work="'+s(identifier)+'"><div class="club-back">'+
-    href("#/club/"+year,"← WC Book Club "+year,"text-link")+'</div><div class="log-layout"><aside>'+folio(item.cover)+facts+
+    href("#/club/"+year,"← WC Book Club "+year,"text-link")+'</div><div class="log-layout"><aside>'+coverMark(item.guide)+folio(item.cover)+facts+
     '</aside><div class="log-copy">'+pageHead('Suggested reading order · '+(index+1)+' / '+list.length,item.title)+
     '<div class="log-author">'+byline(works.get(item.guide))+'</div>'+tagsFor(works.get(item.guide))+
     bookBadges(item.guide)+'<p class="log-note">'+s(item.note)+'</p>'+guideLink+

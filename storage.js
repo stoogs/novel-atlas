@@ -56,7 +56,7 @@ function checkDocument(scope, state) {
       fields(read,["start","finish","rating","completed"]);
       date(read.start); date(read.finish);
       check(typeof read.completed==="boolean" && (!read.start || !read.finish || read.start<=read.finish));
-      check([null,1,2,3,4,5].includes(read.rating));
+      check(read.rating===null || (Number.isFinite(read.rating) && read.rating>=1 && read.rating<=5 && Number.isInteger(read.rating*10)));
     });
     each(record.journal,1000,note=>{
       fields(note,["date","text"]);
