@@ -829,76 +829,220 @@ function distinctEdges(edges){
   const seen=new Set();
   return edges.filter(([to])=>!seen.has(to)&&seen.add(to));
 }
-function lensView(id,trail){
-  const groups=orbitMatches(id);
-  const kind=trail.filter||"all";
-  const values=groups[kind];
+const directions=["Earlier voices","Later readers"];
+const shelfScopes={any:"All books",owned:"Owned",future:"Future reading",either:"Owned or Future reading"};
+function topicGroups(kind,values){
   const topics=new Map();
-  const addTopic=(label,edge)=>{
-    if(!topics.has(label))topics.set(label,[]);
-    topics.get(label).push(edge);
+  const add=(name,edge)=>{
+    if(!topics.has(name))topics.set(name,[]);
+    topics.get(name).push(edge);
   };
   if(["theme","style","genre","lens","series","path"].includes(kind)){
-    for(const edge of values)addTopic(edge[2],edge);
+    for(const edge of values)add(edge[2],edge);
   }
-  const directions=["Earlier voices","Later readers"];
   if(kind==="writers" || kind==="contact"){
-    // Keep an empty direction selectable at the end of a chain.
     if(kind==="writers")for(const label of directions)topics.set(label,[]);
     for(const edge of values){
       const other=works.get(edge[0]).authorId;
-      if(kind==="writers")addTopic(directions[data.influences[edge[2]].earlier===other?0:1],edge);
-      addTopic(authors.get(other).name,edge);
+      if(kind==="writers")add(directions[data.influences[edge[2]].earlier===other?0:1],edge);
+      add(authors.get(other).name,edge);
     }
   }
-  if(!topics.has(trail.topic))trail.topic="";
-  const result=distinctEdges(topics.get(trail.topic)||values);
+  return topics;
+}
+function lensSettings(trail={}){
+  return {filter:trail.filter||"all",topic:trail.topic||"",extras:trail.extras||[],
+    scope:trail.scope||"any",hideRead:!!trail.hideRead,page:trail.page||0};
+}
+function writeRows(trail,rows){
+  const [[filter="all",topic=""]=[],...extras]=rows;
+  Object.assign(trail,{filter,topic,extras});
+}
+function personalMatch(state,id,scope,hideRead){
+  const record=state?.books[id];
+  if(hideRead && record && (record.status==="finished"||recordedFinish(record)))return false;
+  const owned=state?.holdings?.[id]?.status==="owned";
+  const future=record?.status==="future"||!!state?.future[id];
+  return scope==="owned"?owned:scope==="future"?future:scope==="either"?owned||future:true;
+}
+function lensOption(key,label,current){
+  return '<option value="'+s(key)+'"'+(key===current?' selected':'')+'>'+s(label)+'</option>';
+}
+function lensView(id,trail){
+  const groups=orbitMatches(id);
+  const {filter,topic,extras,scope,hideRead}=lensSettings(trail);
+  const state=readingSnapshots.get("tracker")?.state;
+  const personal=scope!=="any"||hideRead;
+  const allowed=personal?new Set(guideIds.filter(other=>other!==id&&personalMatch(state,other,scope,hideRead))):null;
+  const rows=(filter==="all"?[]:[[filter,topic],...extras]).map(([kind,requested])=>{
+    const topics=topicGroups(kind,groups[kind]);
+    const value=topics.has(requested)?requested:"";
+    const edges=distinctEdges(topics.get(value)||groups[kind]);
+    return {kind,value,topics,edges,ids:new Set(edges.map(edge=>edge[0]))};
+  });
+  writeRows(trail,rows.map(r=>[r.kind,r.value]));
+  const matches=(target,except=-1)=>(!allowed||allowed.has(target))&&rows.every((r,i)=>i===except||r.ids.has(target));
+  let base=rows[0]?.edges||groups.all;
+  if(!rows.length&&personal){
+    // Start with editorial neighbours, then look beyond the first eleven.
+    const all=[...groups.all,...Object.values(groups).slice(1).flat()];
+    if(scope!=="any")for(const other of allowed)all.push([other,"personal",state.holdings?.[other]?.status==="owned"?"On your shelf":"On your Future reading list"]);
+    base=distinctEdges(all);
+  }
+  const result=base.filter(([to])=>matches(to));
   const pages=Math.max(1,Math.ceil(result.length/11));
   trail.page=((trail.page||0)+pages)%pages;
-  const options=Object.entries(orbitKinds).map(([k,name])=>{
-    const count=distinctEdges(groups[k]).length;
-    return '<option value="'+k+'"'+(kind===k?' selected':'')+'>'+s(name)+(k==="all"?"":" · "+count)+'</option>';
-  }).join("");
-  const topicOptions=Array.from(topics).sort(([a],[b])=>{
-    const rank=x=>directions.includes(x)?directions.indexOf(x):2;
-    return rank(a)-rank(b)||a.localeCompare(b);
-  }).map(([topic,edges])=>
-    '<option value="'+s(topic)+'"'+(topic===trail.topic?' selected':'')+'>'+s(topic)+' · '+distinctEdges(edges).length+'</option>').join("");
-  const control='<select data-filter-kind aria-label="Filter connections">'+options+'</select>'+
-    (topics.size>1?'<select data-filter-topic aria-label="Narrow connections"><option value="">All matches</option>'+topicOptions+'</select>':"")+
+  const edges=result.slice(trail.page*11,trail.page*11+11).map(edge=>{
+    if(rows.length<2)return edge;
+    return [...edge,rows.slice(1).map(row=>row.edges.find(([to])=>to===edge[0]))];
+  });
+  const count=(values,i)=>distinctEdges(values).filter(([to])=>matches(to,i)).length;
+  function choices(i,inline=false){
+    const row=rows[i], current=row?.kind||"all";
+    const options=Object.entries(orbitKinds).filter(([k])=>k!=="all"&&!rows.some((r,j)=>r.kind===k&&i!==j))
+      .map(([k,name])=>lensOption(k,name+" · "+count(groups[k],i),current)).join("");
+    const start=inline?lensOption("all",orbitKinds.all,current):row?"":'<option value="">+ Add a connection</option>';
+    const attrs=inline?'data-filter-kind aria-label="Filter connections"':'data-rule="'+i+'" aria-label="'+(row?'Connection '+(i+1):'Add a connection')+'"';
+    let html='<select '+attrs+'>'+start+options+'</select>';
+    if(row?.topics.size>1){
+      const rank=x=>directions.includes(x)?directions.indexOf(x):2;
+      const topicOptions=Array.from(row.topics).sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b))
+        .map(([key,links])=>lensOption(key,key+" · "+count(links,i),row.value)).join("");
+      const label=inline?'data-filter-topic aria-label="Narrow connections"':'data-narrow="'+i+'" aria-label="Narrow '+s(orbitKinds[row.kind])+'"';
+      html+='<select '+label+'><option value="">All matches</option>'+topicOptions+'</select>';
+    }
+    return html;
+  }
+  const total=rows.length+Number(hideRead)+Number(scope!=="any");
+  const amount=result.length+(result.length===1?" match":" matches");
+  const icon='<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>';
+  const control=choices(0,true)+
+    '<button type="button" class="blend-toggle" data-blend aria-expanded="false" aria-label="Combine filters and reading lists">'+icon+'<span>Filters</span>'+(total?'<b>'+total+'</b>':"")+'</button>'+
     (pages>1?'<div class="match-pages"><button type="button" data-prev-matches aria-label="Previous set of connections">←</button>'+
       '<span aria-live="polite">'+(trail.page+1)+' / '+pages+'</span>'+
-      '<button type="button" data-more-matches aria-label="Next set of connections">→</button></div>':"");
-  const edges=result.slice(trail.page*11,trail.page*11+11);
-  const empty=directions.includes(trail.topic)?"No "+trail.topic.toLowerCase()+" recorded here.":"No shared matches here.";
-  const narrow=trail.topic||(topics.size===1?topics.keys().next().value:"");
-  const message=!result.length?empty+' <button type="button" data-clear-lens>Show all connections</button>':
-    kind==="all"?"":s(orbitKinds[kind])+(narrow?' · '+s(narrow):'')+' · '+result.length+(result.length===1?' match':' matches');
-  return {control,edges,message};
+      '<button type="button" data-more-matches aria-label="Next set of connections">→</button></div>':"")+
+    '<div class="blend-panel" role="group" aria-label="Combine filters" hidden></div>';
+  function panel(){
+    const checks=rows.map((row,i)=>'<div class="blend-row">'+choices(i)+'<button type="button" data-remove-rule="'+i+'" aria-label="Remove '+s(orbitKinds[row.kind])+'">×</button></div>').join("");
+    return '<div class="blend-head"><span>Filter the constellation</span><button type="button" data-close-blend aria-label="Close filters">×</button></div>'+
+      '<div class="blend-body"><p>Match every connection below.</p>'+checks+
+      (rows.length<Object.keys(orbitKinds).length-1?choices(rows.length):"")+
+      (state?'<label class="blend-scope">Show books from<select data-scope>'+Object.entries(shelfScopes).map(([k,label])=>lensOption(k,label,scope)).join("")+'</select></label>'+
+        '<label class="blend-hide"><input type="checkbox" data-hide-read'+(hideRead?' checked':'')+'> Hide books I’ve read</label>':
+        '<p>Open the desktop or hosted reader to filter by your shelf.</p>')+
+      '</div><div class="blend-foot"><button type="button" data-reset-blend>Clear all</button><button type="button" data-apply-blend aria-live="polite">Show '+amount+'</button></div>';
+  }
+  const labels=rows.map(({kind,value,topics})=>{
+    const narrow=value||(topics.size===1?topics.keys().next().value:"");
+    return orbitKinds[kind]+(narrow?" · "+narrow:"");
+  });
+  if(scope!=="any")labels.push(shelfScopes[scope]);
+  if(hideRead)labels.push("Read hidden");
+  const empty=directions.includes(trail.topic)&&total===1?"No "+trail.topic.toLowerCase()+" recorded here.":"No matches for these filters.";
+  const message=!result.length?empty+' <button type="button" data-clear-lens>Clear filters</button>':
+    total?s(labels.join(" + "))+" · "+amount:"";
+  return {control,edges,message,panel,personal,count:result.length};
 }
-function redrawLens(el,action){
-  const trail=trails.get(orbitKey(el.getAttribute("aria-label")));
+function orbitTrail(el){
+  return trails.get(orbitKey(el.getAttribute("aria-label")));
+}
+function showBlend(el,lens,focus,scroll=0){
+  clearPreview(el);
+  const panel=el.querySelector(".blend-panel");
+  panel.innerHTML=lens.panel();
+  panel.hidden=false;
+  el.querySelector("[data-blend]").setAttribute("aria-expanded","true");
+  panel.querySelector(".blend-body").scrollTop=scroll;
+  const target=panel.querySelector(focus)||panel.querySelector("select");
+  target.focus({preventScroll:true});
+  if(target.closest(".blend-body"))target.scrollIntoView({block:"nearest"});
+}
+function closeBlend(el,restore=false){
+  const panel=el.querySelector(".blend-panel");
+  panel.hidden=true;
+  const toggle=el.querySelector("[data-blend]");
+  toggle.setAttribute("aria-expanded","false");
+  if(restore)toggle.focus({preventScroll:true});
+}
+function redrawLens(el,action,target){
+  const trail=orbitTrail(el);
+  const panel=el.querySelector(".blend-panel");
+  const scroll=panel.querySelector(".blend-body")?.scrollTop||0;
+  let focus="";
   if(action==="more"||action==="previous")trail.page+=action==="more"?1:-1;
   else{
     trail.page=0;
-    trail.topic=action==="topic"?el.querySelector("[data-filter-topic]").value:"";
-    trail.filter=action==="reset"?"all":el.querySelector("[data-filter-kind]").value;
+    const rows=trail.filter==="all"?[]:[[trail.filter,trail.topic],...trail.extras];
+    if(action==="reset"||action==="clear"){
+      Object.assign(trail,lensSettings());
+      if(action==="clear")focus="[data-rule]";
+    }else if(action==="kind"){
+      const kind=el.querySelector("[data-filter-kind]").value;
+      writeRows(trail,kind==="all"?[]:[[kind,""],...trail.extras]);
+    }else if(action==="topic")trail.topic=el.querySelector("[data-filter-topic]").value;
+    else if(action==="remove"){
+      rows.splice(Number(target.dataset.removeRule),1);
+      writeRows(trail,rows);
+      focus="[data-rule]";
+    }else if(target.hasAttribute("data-rule")){
+      const i=Number(target.dataset.rule);
+      if(!target.value)return;
+      rows[i]=[target.value,""];
+      writeRows(trail,rows);
+      focus='[data-rule="'+i+'"]';
+    }else if(target.hasAttribute("data-narrow")){
+      const i=Number(target.dataset.narrow);
+      rows[i]=[rows[i][0],target.value];
+      writeRows(trail,rows);
+      focus='[data-narrow="'+i+'"]';
+    }else if(target.hasAttribute("data-scope")){
+      trail.scope=target.value;
+      focus="[data-scope]";
+    }else{
+      trail.hideRead=target.checked;
+      focus="[data-hide-read]";
+    }
   }
   clearPreview(el);
   const id=el.dataset.centre, lens=lensView(id,trail);
   el.querySelector(".orbit-filters").innerHTML=lens.control;
   el.querySelector(".moons").innerHTML=relatedMoons(id,lens.edges);
   el.querySelector(".trail-note").innerHTML=lensNote(trail,lens);
+  syncMatchTray(el,lens);
+  if(focus)return showBlend(el,lens,focus,scroll);
   const controls={previous:"[data-prev-matches]",more:"[data-more-matches]",topic:"[data-filter-topic]"};
   el.querySelector(controls[action]||"[data-filter-kind]")?.focus({preventScroll:true});
 }
 document.addEventListener("change",event=>{
-  if(event.target.matches("[data-filter-kind],[data-filter-topic]"))
-    redrawLens(event.target.closest(".cosmos"),event.target.matches("[data-filter-kind]")?"kind":"topic");
+  const target=event.target, el=target.closest(".cosmos");
+  if(!el)return;
+  if(target.matches("[data-filter-kind],[data-filter-topic]"))
+    redrawLens(el,target.matches("[data-filter-kind]")?"kind":"topic");
+  else if(target.closest(".blend-panel"))redrawLens(el,"change",target);
+});
+document.addEventListener("click",event=>{
+  for(const panel of document.querySelectorAll(".blend-panel:not([hidden])")){
+    if(!panel.parentElement.contains(event.target))closeBlend(panel.closest(".cosmos"));
+  }
+  const button=event.target.closest(".orbit-filters button");
+  if(!button)return;
+  const el=button.closest(".cosmos");
+  if(button.hasAttribute("data-blend")){
+    if(button.getAttribute("aria-expanded")==="true")closeBlend(el,true);
+    else showBlend(el,lensView(el.dataset.centre,orbitTrail(el)),"[data-rule]");
+  }else if(button.matches("[data-close-blend],[data-apply-blend]"))closeBlend(el,true);
+  else if(button.hasAttribute("data-reset-blend"))redrawLens(el,"clear");
+  else if(button.hasAttribute("data-remove-rule"))redrawLens(el,"remove",button);
+});
+document.addEventListener("keydown",event=>{
+  const panel=document.querySelector(".blend-panel:not([hidden])");
+  if(!panel)return;
+  if(event.key==="Escape"){
+    event.preventDefault();
+    closeBlend(panel.closest(".cosmos"),true);
+  }else if(panel.contains(event.target))event.stopImmediatePropagation();
 });
 
-/* Keep the actual hit targets still. A pointer-transparent layer lets the
-   enlarged jacket cross the centre without stealing clicks or focus. */
 let lastSelection;
 document.addEventListener("pointerdown",event=>{
   if(event.target.closest(".satellite,.orbit-strip button"))lastSelection={x:event.clientX,y:event.clientY};
@@ -907,7 +1051,7 @@ document.addEventListener("pointerdown",event=>{
 function clearPreview(el){
   delete el.dataset.previewId;
   el.classList.remove("previewing");
-  el.querySelector(".peek-cover").replaceChildren();
+  el.querySelector(".raised")?.classList.remove("raised");
   el.querySelector(".peek-copy").replaceChildren();
 }
 function previewBook(event){
@@ -918,6 +1062,7 @@ function previewBook(event){
     lastSelection=null;
   }
   const el=button.closest(".cosmos");
+  if(el.querySelector(".blend-panel:not([hidden])"))return;
   if(event.type==="focusout"||event.type==="pointerout"){clearPreview(el);return;}
   if(event.pointerType==="touch" || (event.type==="focusin" && !button.matches(":focus-visible")))return;
   if(el.dataset.previewId && el.dataset.previewId===button.dataset.previewBook)return;
@@ -928,7 +1073,8 @@ function previewBook(event){
   el.dataset.previewId=button.dataset.previewBook=id;
   const w=works.get(id);
   const reason=edge?whyRelated(from,edge):lengthText(readingLength(id));
-  el.querySelector(".peek-cover").innerHTML=thumb(id);
+  el.querySelector(".raised")?.classList.remove("raised");
+  button.classList.add("raised");
   el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview'+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
     '<div class="peek-title">'+s(w.title)+'</div><div class="peek-by">'+s(w.author||"Collective work")+'</div>'+
     '<p class="peek-excerpt">'+invitation(id,true)+'</p><p class="peek-reason">'+s(reason)+'</p>';
@@ -947,7 +1093,9 @@ for(const type of ["focusin","focusout","pointermove","pointerout"])document.add
    Only the current starting row and related covers are rendered. */
 const orbitMemory = new Map();
 const trails = new Map();
-function whyRelated(from,[to,kind,key]){
+function whyRelated(from,[to,kind,key,more]){
+  if(more)return [[to,kind,key],...more].map(edge=>whyRelated(from,edge)).join(" + ");
+  if(kind==="personal")return key;
   const a=works.get(from);
   if(kind==="guide"){
     const other=key===from?to:from;
@@ -965,7 +1113,7 @@ function whyRelated(from,[to,kind,key]){
 function trailNote(history){
   if(!history.length)return '<span class="trail-hint">Explore all '+guideIds.length+' guides through the surrounding covers.</span>';
   const {from,edge}=history.at(-1);
-  const proof=edge[1]==="writers"?href(influenceUrl(works.get(from).authorId),"Author evidence ↗","author-proof"):"";
+  const proof=[edge,...(edge[3]||[])].some(item=>item[1]==="writers")?href(influenceUrl(works.get(from).authorId),"Author evidence ↗","author-proof"):"";
   return '<button type="button" data-retrace aria-label="Back to '+s(title(from))+'">← '+s(title(from))+'</button> '+
     '<span>'+s(whyRelated(from,edge))+'</span> '+proof;
 }
@@ -986,7 +1134,7 @@ function moon(id,k,count,side,attribute,label,number){
 function trailFor(key,seed){
   const trail=trails.get(key);
   if(trail?.seed===seed)return trail;
-  const fresh={seed,steps:[],filter:trail?.filter,topic:trail?.topic,page:0};
+  const fresh={seed,steps:[],...lensSettings(trail),page:0};
   trails.set(key,fresh);
   return fresh;
 }
@@ -1050,7 +1198,7 @@ function orbitScene(ids,n,homePage,year,id){
     links:href(book(id),"Read the guide ↗","button read-guide")+(item?href("#/club/"+year+"/"+item.id,"Journal","text-link"):"")
   };
 }
-function orbitButtons(ids,n,id,lens){
+function orbitMoons(ids,n,id,lens){
   const slice=orbitSlice(ids,n);
   const others=slice.filter(i=>i!==n);
   const count=others.length;
@@ -1059,9 +1207,28 @@ function orbitButtons(ids,n,id,lens){
     const side=offset<=slice.length/2?offset:offset-slice.length;
     return moon(ids[index],k,count,side,'data-star="'+index+'"',title(ids[index]),index+1);
   }).join(""):relatedMoons(id,lens.edges);
-  const strip=slice.map(index=>'<button type="button" data-star="'+index+'" aria-pressed="'+(index===n)+'" aria-label="Select '+s(title(ids[index]))+
+  return moons;
+}
+function orbitTray(ids,n,lens,homeDraw,homePage){
+  if(lens.personal&&!fanMode){
+    const hits=lens.edges.map(([id],index)=>'<button type="button" data-neighbour="'+index+'" aria-label="Select '+s(title(id))+'">'+thumb(id)+'</button>').join("");
+    return '<span>Matches</span><div class="orbit-strip">'+hits+'</div><span class="orbit-count">'+lens.count+'</span>';
+  }
+  const pages=ids.length>12;
+  const strip=orbitSlice(ids,n).map(index=>'<button type="button" data-star="'+index+'" aria-pressed="'+(index===n)+'" aria-label="Select '+s(title(ids[index]))+
     '" title="'+s(title(ids[index]))+'">'+thumb(ids[index])+'</button>').join("");
-  return {moons,strip};
+  return (pages?'<button type="button" data-batch="-1" aria-label="Previous group">‹</button>':'<span>'+(homeDraw?'Start here':homePage?'First circle':'In order')+'</span>')+
+    '<div class="orbit-strip">'+strip+'</div>'+(pages?'<button type="button" data-batch="1" aria-label="Next group">›</button>':'<span class="orbit-count">'+orbitNumber(n+1)+' / '+orbitNumber(ids.length)+'</span>');
+}
+function syncMatchTray(el,lens){
+  const tray=el.querySelector(".orbit-tray");
+  const homePage=el.classList.contains("discover");
+  const personal=lens.personal&&!fanMode;
+  tray.innerHTML=orbitTray(el.dataset.ids.split(" "),Number(el.dataset.index),lens,homePage&&!active,homePage);
+  for(const arrow of el.querySelectorAll("[data-turn]"))arrow.disabled=personal&&!lens.edges.length;
+  const strip=tray.querySelector(".orbit-strip");
+  const selected=strip.querySelector("[aria-pressed=true]");
+  if(selected&&strip.scrollWidth>strip.clientWidth)strip.scrollLeft=selected.offsetLeft-strip.offsetLeft-(strip.clientWidth-selected.offsetWidth)/2;
 }
 function orbitMarkup(ids,name,homePage,year=""){
   const prior=orbitMemory.get(orbitKey(name));
@@ -1071,8 +1238,7 @@ function orbitMarkup(ids,name,homePage,year=""){
   const trail=trailFor(orbitKey(name),ids[n]);
   const id=fanMode?ids[n]:centre(trail);
   const lens=lensView(id,fanMode?{...trail}:trail);
-  const scene=orbitScene(ids,n,homePage,year,id), buttons=orbitButtons(ids,n,id,lens);
-  const pages=ids.length>12;
+  const scene=orbitScene(ids,n,homePage,year,id), moons=orbitMoons(ids,n,id,lens);
   return '<section class="cosmos dark '+(homePage?'discover':'embedded')+(fanMode?' fan':'')+'" data-index="'+n+'" data-centre="'+s(id)+'" data-ids="'+s(ids.join(" "))+'" aria-label="'+s(name)+'">'+
     '<div class="orbit-inner"><div class="orbit-tools"><strong>'+s(name)+'</strong>'+
     (homeDraw && works.has(resume)?href(book(resume),"Resume "+title(resume)+" ↗","resume-guide"):"")+
@@ -1080,13 +1246,12 @@ function orbitMarkup(ids,name,homePage,year=""){
     '<div class="orbit-filters">'+lens.control+'</div><div class="mode-pair">'+
     '<button type="button" data-mode="orbit" aria-pressed="'+!fanMode+'">Orbit</button><button type="button" data-mode="fan" aria-pressed="'+fanMode+'">Gallery</button></div>'+
     (homeDraw?'<button type="button" data-draw>Shuffle twelve ↻</button>':'')+'</div>'+
-    '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+buttons.moons+'</div><div class="sun">'+scene.art+'</div><div class="peek-cover" aria-hidden="true"></div></div>'+
+    '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+moons+'</div><div class="sun">'+scene.art+'</div></div>'+
     '<div class="orbit-text"><div class="copy-stage"><div class="focus-copy" aria-live="polite" aria-atomic="true">'+scene.copy+'</div><aside class="peek-copy" aria-live="polite"></aside></div>'+
     '<div class="orbit-actions"><div class="guide-actions">'+scene.links+'</div>'+
     '<button type="button" data-turn="-1" aria-label="Previous novel">←</button><button type="button" data-turn="1" aria-label="Next novel">→</button></div>'+
     '<div class="orbit-marks">'+coverMark(id)+quickFuture(id)+'</div><div class="trail-note" aria-live="polite">'+lensNote(trail,lens)+'</div></div></div>'+
-    '<div class="orbit-tray">'+(pages?'<button type="button" data-batch="-1" aria-label="Previous group">‹</button>':'<span>'+(homeDraw?'Start here':homePage?'First circle':'In order')+'</span>')+
-    '<div class="orbit-strip">'+buttons.strip+'</div>'+(pages?'<button type="button" data-batch="1" aria-label="Next group">›</button>':'<span class="orbit-count">'+orbitNumber(n+1)+' / '+orbitNumber(ids.length)+'</span>')+
+    '<div class="orbit-tray">'+orbitTray(ids,n,lens,homeDraw,homePage)+
     '</div></div></section>';
 }
 function lensNote(trail,lens){
@@ -1100,6 +1265,15 @@ function visibleLinks(el){
 function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   clearPreview(el);
   const option=el.closest(".orbit-option"), ids=el.dataset.ids.split(" ");
+  if(action==="seed"&&!absolute&&!fanMode){
+    const trail=orbitTrail(el);
+    if(trail.hideRead||trail.scope!=="any"){
+      const hits=visibleLinks(el);
+      if(!hits.length)return;
+      action="follow";
+      step=step<0?hits.length-1:0;
+    }
+  }
   const current=Number(el.dataset.index);
   let next=absolute?step:current+step;
   if(fromBatch){
@@ -1112,12 +1286,11 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   let source;
   if(action==="follow"){
     const from=centre(trail), edge=visibleLinks(el)[step];
-    trail.steps.push({from,edge,filter:trail.filter,topic:trail.topic,page:trail.page});
+    trail.steps.push({from,edge,settings:lensSettings(trail)});
     trail.page=0;
     source=el.querySelector('[data-neighbour="'+step+'"]');
   }else if(action==="back"){
-    const {filter,topic,page}=trail.steps.pop();
-    Object.assign(trail,{filter,topic,page});
+    Object.assign(trail,trail.steps.pop().settings);
   }
   else if(action==="seed"){
     trail.steps=[];
@@ -1130,14 +1303,14 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   orbitMemory.set(key,ids[n]);
   const scene=orbitScene(ids,n,!option,option?.dataset.year,id);
   const lens=lensView(id,fanMode?{...trail}:trail);
-  const buttons=orbitButtons(ids,n,id,lens);
+  const moons=orbitMoons(ids,n,id,lens);
   el.querySelector(".orbit-filters").innerHTML=lens.control;
   el.dataset.centre=id;
   el.querySelector(".trail-note").innerHTML=lensNote(trail,lens);
   const focus=el.contains(document.activeElement)?document.activeElement:null;
   const refocus=focus?.closest(".orbit-strip,.moons,.sun,.focus-copy,.guide-actions");
   el.dataset.index=n;
-  el.querySelector(".moons").innerHTML=buttons.moons;
+  el.querySelector(".moons").innerHTML=moons;
   el.querySelector(".sun").innerHTML=scene.art;
   if(from?.width && !matchMedia("(prefers-reduced-motion: reduce)").matches){
     const art=el.querySelector(".focus-art img");
@@ -1150,14 +1323,9 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   el.querySelector(".focus-copy").innerHTML=scene.copy;
   el.querySelector(".guide-actions").innerHTML=scene.links;
   el.querySelector(".orbit-marks").innerHTML=coverMark(id)+quickFuture(id);
-  el.querySelector(".orbit-strip").innerHTML=buttons.strip;
-  const strip=el.querySelector(".orbit-strip");
-  const selected=strip.querySelector("[aria-pressed=true]");
-  if(strip.scrollWidth>strip.clientWidth)strip.scrollLeft=selected.offsetLeft-strip.offsetLeft-(strip.clientWidth-selected.offsetWidth)/2;
-  const count=el.querySelector(".orbit-count");
-  if(count) count.textContent=orbitNumber(n+1)+" / "+orbitNumber(ids.length);
+  syncMatchTray(el,lens);
   if(action==="back") (el.querySelector("[data-retrace]")||el.querySelector(".focus-art")).focus({preventScroll:true});
-  else if(refocus) el.querySelector(refocus.matches(".orbit-strip")?'.orbit-strip [aria-pressed=true]':'.focus-art').focus({preventScroll:true});
+  else if(refocus) el.querySelector(refocus.matches(".orbit-strip")&&!lens.personal?'.orbit-strip [aria-pressed=true]':'.focus-art').focus({preventScroll:true});
 }
 document.addEventListener("click",event=>{
   const target=event.target.closest("button,a");
