@@ -18,11 +18,15 @@ jobs:
           set -eu
           umask 077
           printf 'ATLAS_DOMAIN=localhost\nATLAS_SECRET=%s\n' "$(openssl rand -hex 48)" > .env
+          # Only the disposable test runner needs an ephemeral host port.
+          sed -i '/"80:80"/d; s/"443:443"/"127.0.0.1::443"/' compose.yaml
           docker compose config --quiet
           docker compose up --wait --wait-timeout 180 --build -d
           docker compose exec -T proxy caddy validate --config /etc/caddy/Caddyfile
-          curl --retry 8 --retry-connrefused --retry-delay 2 -kfSs https://localhost/login/ | grep -q 'Open your shelf'
-          test "$(curl -ks -o /dev/null -w '%{http_code}' 'https://localhost/api/records/?scope=tracker')" = 401
+          target=$(docker compose port proxy 443)
+          test -n "$target"
+          curl --connect-to "localhost:443:$target" --retry 8 --retry-connrefused --retry-delay 2 -kfSs https://localhost/login/ | grep -q 'Open your shelf'
+          test "$(curl --connect-to "localhost:443:$target" -ks -o /dev/null -w '%{http_code}' 'https://localhost/api/records/?scope=tracker')" = 401
           docker compose exec -T reader python manage.py invite --owner | grep -q '^https://localhost/join/#'
           docker compose restart reader
           docker compose exec -T reader python manage.py shell -c 'from server.models import Invitation; assert Invitation.objects.filter(owner=True).count()==1'
