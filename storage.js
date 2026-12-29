@@ -99,7 +99,14 @@ function checkDocument(scope, state) {
     fields(record,["status","reads","journal"]);
     check(typeof record.status==="string" && Object.hasOwn(readingStatus,record.status));
     each(record.reads,1000,read=>{
-      fields(read,["start","finish","rating","completed"]);
+      fields(read,["start","finish","rating","completed",...(Object.hasOwn(read,"progress")?["progress"]:[])]);
+      if(Object.hasOwn(read,"progress")){
+        const p=read.progress;
+        fields(p,["page","total","goal"]);
+        check(Number.isInteger(p.total)&&p.total>0&&p.total<=999999&&Number.isInteger(p.page)&&p.page>=0&&p.page<=p.total);
+        date(p.goal);
+        check(!p.goal||!read.start||read.start<=p.goal);
+      }
       date(read.start); date(read.finish);
       check(typeof read.completed==="boolean" && (!read.start || !read.finish || read.start<=read.finish));
       check(read.rating===null || (Number.isFinite(read.rating) && read.rating>=1 && read.rating<=5 && Number.isInteger(read.rating*10)));

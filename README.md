@@ -31,6 +31,12 @@ docker compose ps
 docker compose exec -T reader python manage.py invite --owner
 ```
 
+## Reading across devices
+
+Choose **Reading** in a personal or club log to put a book above the homepage constellation. **Update page & note** saves your edition, current page, optional target date and journal entry together. Reload on your other device to see the latest saved progress. Forecasts use your pages per day since the start date when available, otherwise a stated 30 minutes per day. Markdown includes the new fields.
+
+**Tracker → Literary memory** computes a review by year, monthly activity and recurring journal words and #tags in your browser. The annual total counts a book once across both logs. Only dated finishes are included. Your home page can display private journal excerpts, so sign out when you finish on a shared device.
+
 ## Privacy and recovery
 
 - Use a separate account for each reader. Anyone using the same credentials can see and edit that reader’s shelf.

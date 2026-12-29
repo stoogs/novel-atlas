@@ -4,7 +4,7 @@ const readingStatus = {
   unread: "Unread", future: "Want to read", reading: "Reading",
   finished: "Finished", paused: "Paused", stopped: "Stopped",
 };
-const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records"};
+const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records", memory:"Literary memory"};
 const readingSnapshots = new Map();
 const readingLoads = new Map();
 const trackerScope = body => body.dataset.trackerScope || "tracker";
@@ -170,7 +170,7 @@ async function loadTracker(body) {
   body.setAttribute("aria-busy", "true");
   const scope = trackerScope(body);
   try {
-    const withClub = body.dataset.badges && clubEntries(body.dataset.badges).length;
+    const withClub = body.dataset.trackerTab==="memory" || body.dataset.badges && clubEntries(body.dataset.badges).length;
     const club = withClub ? readSnapshot("club").catch(()=>readingSnapshots.delete("club")) : null;
     await readSnapshot(scope);
     if (club) await club;
@@ -233,7 +233,8 @@ function confirmRemove(label) {
 function readingForm(entryId, value, primary, state) {
   return '<form data-reading-action="read" data-item="'+s(entryId)+'">'+
     (primary ? '<label>Read status<select name="status">'+statusOptions(state)+'</select></label>' : '')+
-    readingFields(value)+'<div class="tracker-actions"><button class="button" type="submit">'+
+    readingFields(value)+'<details class="progress-edit"'+(value?.progress?' open':'')+'><summary>Page &amp; reading goal</summary>'+
+    '<div class="tracker-fields">'+planFields(value?.progress)+'</div></details>'+'<div class="tracker-actions"><button class="button" type="submit">'+
     (entryId || primary ? "Save reading record" : "Add reading record")+'</button>'+
     (entryId ? confirmRemove("Remove this reading record") : '')+'</div></form>';
 }
@@ -368,6 +369,10 @@ function fillTracker(body) {
   body.dataset.loaded = "true";
   const work = body.closest("[data-work]")?.dataset.work;
   const state = readingSnapshots.get(trackerScope(body)).state;
+  if (body.classList.contains("desk-row")) {
+    body.innerHTML=deskCard(journalBooks().find(b=>b.scope===trackerScope(body)&&b.id===work));
+    return;
+  }
   if (body.dataset.badges) {
     fillBadges(body,state);
     return;
@@ -380,6 +385,11 @@ function fillTracker(body) {
     body.innerHTML = bookTracker(state.books[work] || emptyBook());
   } else {
     const tab = body.dataset.trackerTab;
+    if(tab==="memory"){
+      body.innerHTML=trackerNotice()+readingArchive.controls()+(!readingSnapshots.has("club")?'<p>Club data unavailable. Reload to include both journals.</p>':'')+literaryMemory.view();
+      literaryMemory.mount(body);
+      return;
+    }
     const personal = tab==="shelf" || tab==="shopping";
     body.innerHTML = trackerNotice()+readingArchive.controls()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
       (personal || tab==="future" ? futureForms(tab) : '');
@@ -453,9 +463,18 @@ async function applyReadingAction(state, form, submitter) {
       const completed = fields.has("status")
         ? record.status === "finished" || (record.status !== "unread" && !!record.reads[id]?.completed)
         : !!record.reads[id]?.completed;
-      if (id || start || finish || rating || completed || !fields.has("status")) {
-        record.reads[id || newId()] = {start,finish,rating,completed};
+      const plan=readPlan(fields,work,start);
+      if (id || start || finish || rating || completed || plan.progress || !fields.has("status")) {
+        record.reads[id || newId()] = {start,finish,rating,completed,...plan};
       }
+      break;
+    }
+    case "desk": {
+      const start=fields.get("start"),text=fields.get("text").trim();
+      const plan=readPlan(fields,work,start);
+      if(start||id||plan.progress)record.reads[id||newId()]={start,finish:"",rating:record.reads[id]?.rating??null,completed:false,...plan};
+      if(text)record.journal[newId()]={date:localDate(),text};
+      if(!start&&!id&&!plan.progress&&!text)throw new Error("Enter a page, date or note first.");
       break;
     }
     case "journal":
@@ -681,6 +700,10 @@ const readingArchive=(()=>{
         if(r.start)add("Started",r.start);
         if(r.finish)add("Finished",r.finish);
         add("Completed",yes(r.completed));
+        if(r.progress){
+          add("Page",r.progress.page+" of "+r.progress.total);
+          if(r.progress.goal)add("Target finish",r.progress.goal);
+        }
         if(r.rating!==null)add("Rating",r.rating.toFixed(1)+" / 5");
       }
       for(const note of Object.values(item.journal)){
@@ -778,9 +801,15 @@ const readingArchive=(()=>{
         const line=take();
         if(/^#### Reading [1-9]\d*$/.test(line)){
           const start=get("Started",""),finish=get("Finished",""),completed=bool("Completed");
+          const plan={};
+          if(has("Page")){
+            const match=/^(\d+) of (\d+)$/.exec(get("Page"));
+            require(match);
+            plan.progress={page:Number(match[1]),total:Number(match[2]),goal:get("Target finish","")};
+          }
           const rating=get("Rating","");
           require(!rating||/^[1-5](?:\.\d)? \/ 5$/.test(rating));
-          result.reads[newId()]={start,finish,completed,rating:rating?Number(rating.split(" ")[0]):null};
+          result.reads[newId()]={start,finish,completed,...plan,rating:rating?Number(rating.split(" ")[0]):null};
         }else{
           require(line.startsWith("#### Journal · "));
           const date=line.slice("#### Journal · ".length), parts=[];
@@ -863,6 +892,16 @@ const readingArchive=(()=>{
       if(!present){state.books[id]=record;continue;}
       for(const field of ["reads","journal"]){
         const signature=field==="reads"?r=>JSON.stringify([r.start,r.finish,r.completed,r.rating]):r=>JSON.stringify([r.date,r.text]);
+        if(field==="reads"){
+          const pool=Object.values(present.reads);
+          for(const read of Object.values(record.reads)){
+            const index=pool.findIndex(old=>signature(old)===signature(read));
+            if(index>=0){
+              const [old]=pool.splice(index,1);
+              if(!old.progress&&read.progress)old.progress=read.progress;
+            }
+          }
+        }
         const add=missing(Object.values(record[field]),Object.values(present[field]),signature);
         present[field]={...Object.fromEntries(add.map(value=>[newId(),value])),...present[field]};
       }
@@ -1220,4 +1259,278 @@ const weeklyBackup=(()=>{
     paint();
   }
   return {start,controls,downloaded};
+})();
+
+/* Each log keeps its own edition and pace, including the club's shorter selections. */
+function journalBooks(){
+  const club=new Map(Object.entries(data.club).flatMap(([year,list])=>list.map(x=>[x.id,{...x,year}])));
+  return ["tracker","club"].flatMap(scope=>Object.entries(readingSnapshots.get(scope)?.state.books||{}).map(([id,record])=>{
+    const item=scope==="club"?club.get(id):null,guideId=item?.guide||id;
+    const w=works.get(guideId);
+    if(!w)return null;
+    return {scope,id,record,guideId,w,name:item?.title||w.title,author:w.author||item?.author||"",
+      label:item?"WC "+item.year.slice(2):"Personal",length:item||readingLength(id),
+      url:item?"#/club/"+item.year+"/"+id:book(id)};
+  }).filter(Boolean));
+}
+function planFields(p={},hint="Atlas edition"){
+  return '<label>Current page<input type="number" inputmode="numeric" name="page" min="0" max="999999" step="1" value="'+s(p.page)+'" placeholder="0"></label>'+
+    '<label>Edition pages<input type="number" inputmode="numeric" name="total" min="1" max="999999" step="1" placeholder="'+s(hint)+'" value="'+s(p.total)+'"></label>'+
+    '<label>Target finish<input type="date" name="goal" value="'+s(p.goal)+'"></label>';
+}
+function readPlan(fields,work,start){
+  if(!fields.get("page")&&!fields.get("total")&&!fields.get("goal"))return {};
+  const length=readingLength(work)||Object.values(data.club).flat().find(x=>x.id===work);
+  const page=Number(fields.get("page")), total=Number(fields.get("total")||length?.pages), goal=fields.get("goal");
+  if(!Number.isInteger(total)||total<1||total>999999||!Number.isInteger(page)||page<0||page>total)
+    throw new Error("Check your edition’s page count. The current page must fall between zero and the total.");
+  if(goal&&start&&goal<start)throw new Error("Choose a target on or after the start date.");
+  return {progress:{page,total,goal}};
+}
+function deskReading(record){
+  const [key,r]=Object.entries(record.reads).at(-1)||[];
+  return r&&!r.completed&&!r.finish?[key,r]:["",{}];
+}
+function paceSummary(read,length){
+  const {page=0,total=length?.pages,goal}=read.progress||{};
+  if(!total)return '<small>Add your edition’s page count to estimate progress.</small>';
+  const left=total-page, percent=left?Math.floor(100*page/total):100;
+  const today=Date.parse(localDate()),day=86400000;
+  const elapsed=(today-Date.parse(read.start))/day;
+  const hours=length?.maxHours*left/total;
+  const measured=elapsed>=1&&page>0;
+  const days=measured?Math.ceil(left*elapsed/page):Math.ceil(hours*2);
+  const label=t=>new Date(t).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+  let forecast=[];
+  if(!left)forecast.push("Last page reached. Mark finished in the log.");
+  else if(Number.isFinite(days)&&days>0&&days<3000000){
+    const from=Math.max(today,Date.parse(read.start)||today);
+    forecast.push("Est. "+label(from+days*day)+(measured?" at your pace":" at 30 min/day"));
+  }
+  if(goal&&left){
+    const span=(Date.parse(goal)-Math.max(today,Date.parse(read.start)||today))/day+1;
+    forecast.push(span>0?Math.ceil(left/span)+" pp/day by "+label(Date.parse(goal)):"Target passed · choose a new date");
+  }
+  return '<div class="pace-meta"><b>'+page.toLocaleString()+' / '+total.toLocaleString()+' pp</b><span>'+percent+'%'+
+    (left&&hours?' · ~'+(hours<1?Math.ceil(hours*60)+' min':Math.ceil(hours)+' h')+' left':'')+'</span></div>'+
+    '<progress aria-label="Pages read" value="'+page+'" max="'+total+'"></progress><small>'+s(forecast.join(" · "))+'</small>';
+}
+function deskCard(b){
+  const {record,name,url,guideId,length,scope,id}=b;
+  const [key,r]=deskReading(record);
+  const note=Object.values(record.journal).reverse().sort((a,b)=>b.date.localeCompare(a.date))[0];
+  return '<a class="desk-cover" href="'+url+'">'+(data.covers[guideId]?.asset?'<img class="desk-jacket" alt="" src="./'+s(data.covers[guideId].asset)+'">':'')+'<span>'+s(name)+'</span></a>'+
+    '<div class="desk-pace">'+paceSummary(r,length)+'</div>'+
+    '<div class="desk-journal"><small>'+(note?'Latest note · '+s(note.date):'Journal')+'</small><p>'+
+      (note?s(note.text):'What would you like to remember?')+'</p></div>'+
+    '<details class="desk-edit"><summary>Update page &amp; note</summary>'+
+    '<form data-reading-action="desk" data-item="'+s(key)+'"><div class="desk-fields">'+
+      '<label>Started<input type="date" name="start" value="'+s(r.start)+'"></label>'+planFields(r.progress,length?.pages)+'</div>'+
+      '<label>Quick note<textarea name="text" rows="2" maxlength="24000" placeholder="Add a thought to today’s journal"></textarea></label>'+
+      '<div class="desk-buttons"><button class="button" type="submit">Save progress</button>'+href(url,scope==="club"?"Open club log ↗":"Open book ↗","text-link")+
+      '<small>Time left uses Atlas’s slower estimate. Your pace uses pages since the start date.</small></div></form></details>'+trackerNotice();
+}
+function readingDesk(){
+  const now=journalBooks().filter(b=>b.record.status==="reading");
+  if(!now.length)return "";
+  return '<section class="reading-desk wrap" aria-label="Continue reading"><div class="desk-picker"><h2>Continue reading</h2>'+
+    (now.length===1?'<span>'+s(now[0].label)+' · '+s(now[0].author)+'</span>':
+      '<select aria-label="Switch current book" data-desk-book>'+now.map((b,i)=>'<option value="'+i+'">'+s(b.name+' · '+b.label)+'</option>').join("")+'</select>')+
+    href('#/tracker/memory','Literary memory ↗','desk-memory')+'</div>'+now.map((b,i)=>'<article class="desk-row tracker-body" data-work="'+s(b.id)+'" data-tracker-scope="'+b.scope+'"'+(i?' hidden':'')+'>'+deskCard(b)+'</article>').join("")+'</section>';
+}
+document.addEventListener("change",e=>{
+  if(e.target.matches("[data-desk-book]"))document.querySelectorAll(".desk-row").forEach((el,i)=>el.hidden=i!==Number(e.target.value));
+});
+
+/* A view over saved notes, with no second copy or external analysis. */
+const literaryMemory=(()=>{
+  const homeUrl="#/tracker/memory";
+  const newest=(a,b)=>b.date.localeCompare(a.date);
+  const number=(n,unit)=>n+" "+unit+(n===1?"":unit==="finish"?"es":"s");
+  const display=day=>new Date(day+"T12:00:00Z").toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+  const fold=x=>x.normalize("NFC").toLowerCase();
+  const ignore=new Set(("about after again against almost along already always another around because before being between books chapter characters could different didn't does don't down every everything feels first found going great having himself itself just know last little looking makes might much never novel only other pages quite really reading reads seems should something still story their there these thing think those thought through until very wanted where which while would written writing myself anything didn't people that's there's isn't wasn't whole").split(" "));
+  const words=text=>new Set(fold(text).match(/#?[\p{L}\p{N}][\p{L}\p{M}\p{N}'’_-]*/gu)||[]);
+  function collect(){
+    const notes=[],finishes=[];
+    let undated=0;
+    for(const b of journalBooks()){
+      for(const entry of Object.values(b.record.journal).reverse())notes.push({...entry,b});
+      const reads=Object.values(b.record.reads).reverse();
+      for(const r of reads){
+        if(r.finish)finishes.push({date:r.finish,b,rating:r.rating});
+        else if(r.completed)undated++;
+      }
+      if(b.record.status==="finished"&&!reads.some(r=>r.finish||r.completed))undated++;
+    }
+    return {notes:notes.sort(newest),finishes:finishes.sort(newest),undated};
+  }
+  function returns(notes){
+    const today=localDate(),month=today.slice(0,7);
+    function earlier(n){
+      const d=new Date(month+"-01T12:00:00Z");
+      d.setUTCMonth(d.getUTCMonth()-n);
+      return d.toISOString().slice(0,7);
+    }
+    return [[1,"Last month"],[12,"A year ago"]].map(([n,tag])=>{
+      const key=earlier(n);
+      const list=notes.filter(x=>x.date.startsWith(key));
+      return list.length?{tag,list}:null;
+    }).filter(Boolean);
+  }
+  function noteCard(note,tag=""){
+    const {b,date,text}=note;
+    const clipped=text.length>280;
+    return '<article class="memory-note"><div class="memory-meta">'+(tag?s(tag)+' · ':"")+display(date)+' · '+s(b.label)+'</div>'+
+      href(b.url,b.name,"memory-title")+'<p>'+s(clipped?text.slice(0,280)+"…":text)+'</p>'+
+      (clipped?'<details><summary>Full note</summary><p>'+s(text)+'</p></details>':'')+'</article>';
+  }
+  function home(){
+    if(!localTracker)return "";
+    const {notes}=collect();
+    const groups=returns(notes);
+    if(!groups.length)return "";
+    return '<section class="wrap memory-home"><div class="draw-head"><h2>From your journal</h2>'+href(homeUrl,"Literary memory ↗","text-link")+
+      '</div><div class="memory-pair">'+groups.map(({tag,list})=>noteCard(list[0],tag)).join("")+'</div></section>';
+  }
+  function distinct(list){
+    const seen=new Set();
+    return list.filter(({b})=>{
+      if(seen.has(b.guideId))return false;
+      seen.add(b.guideId);
+      return true;
+    });
+  }
+  function groupsBy(rows,values){
+    const found=new Map();
+    for(const item of rows)for(const term of values(item)){
+      if(!found.has(term))found.set(term,[]);
+      found.get(term).push(item);
+    }
+    return [...found].map(([name,items])=>({name,items,count:distinct(items).length}))
+      .sort((a,b)=>b.count-a.count||b.items.length-a.items.length||a.name.localeCompare(b.name));
+  }
+  function echoes(notes){
+    return groupsBy(notes,x=>[...words(x.text)].filter(t=>
+      t.length<=50&&(t[0]==="#"||t.length>=5&&!ignore.has(t)&&/\p{L}/u.test(t)))).filter(g=>g.count>=2)
+      .sort((a,b)=>Number(b.name.startsWith("#"))-Number(a.name.startsWith("#"))||b.count-a.count).slice(0,16);
+  }
+  function yearReview(data,year){
+    const inYear=(a,y)=>a.filter(x=>x.date.slice(0,4)===String(y));
+    const dated=inYear(data.finishes,year),finished=distinct(dated);
+    const previous=distinct(inYear(data.finishes,Number(year)-1));
+    const notes=inYear(data.notes,year);
+    const authors=groupsBy(finished,x=>x.b.author?[x.b.author]:[]);
+    const genres=x=>dataFor(x).theme||[];
+    function dataFor(x){return window.ATLAS.orbitFacets[x.b.guideId]||{};}
+    const topics=groupsBy(finished,genres).slice(0,6);
+    const last=new Map(groupsBy(previous,genres).map(x=>[x.name,x.count]));
+    const best=distinct(dated.filter(x=>x.rating!==null)).sort((a,b)=>b.rating-a.rating).slice(0,3);
+    const metric=(n,l)=>'<div><strong>'+n+'</strong><span>'+l+'</span></div>';
+    const months=Array.from({length:12},(_,i)=>{
+      const key=year+"-"+String(i+1).padStart(2,"0");
+      return {key,items:dated.filter(x=>x.date.startsWith(key)),notes:notes.filter(x=>x.date.startsWith(key))};
+    });
+    const max=Math.max(1,...months.map(m=>m.notes.length+m.items.length));
+    const spectrum=months.map(({key,items,notes},i)=>{
+      const label=new Date(key+"-01").toLocaleDateString("en",{month:"short",timeZone:"UTC"});
+      const count=number(items.length,"finish")+" · "+number(notes.length,"note");
+      return '<button type="button" data-memory-month="'+i+'" title="'+s(label+" · "+count)+'" aria-label="'+s(label+" · "+count)+'" aria-pressed="false"'+
+        (!items.length&&!notes.length?" disabled":"")+'><span><i style="height:'+100*items.length/max+'%"></i><i style="height:'+100*notes.length/max+'%"></i></span>'+label+'</button>';
+    }).join("");
+    const listBooks=items=>items.map(x=>href(book(x.b.guideId),x.b.name,"text-link")).join(" · ");
+    const authorList=authors.slice(0,4).map(({name,count,items})=>{
+      const id=items[0].b.w.authorId;
+      return '<div class="memory-rank">'+(id?href(person(id),name):s(name))+'<span>'+number(count,"book")+'</span></div>';
+    }).join("");
+    const rated=best.map(({b,rating})=>'<div class="memory-rank">'+href(book(b.guideId),b.name)+'<span>★ '+rating.toFixed(1)+'</span></div>').join("");
+    const themes=topics.map(({name,count,items})=>'<details><summary>'+s(name)+' · '+number(count,"book")+
+      (previous.length?' <span>('+ (last.get(name)||0)+' in '+(Number(year)-1)+')</span>':'')+'</summary>'+listBooks(items)+'</details>').join("");
+    const shift=previous.length?number(previous.length,"book")+" finished in "+(Number(year)-1)+". ":"";
+    return {months,html:'<div class="memory-metrics">'+metric(finished.length,"Books finished")+metric(authors.length,"Authors")+metric(notes.length,"Journal entries")+
+      '</div><div class="memory-calendar">'+spectrum+'</div><div class="memory-key"><span>Finishes</span><span>Notes</span> Select a month to revisit it.</div>'+
+      '<div class="memory-month" hidden></div><p class="memory-hint">'+shift+'Each book counts once per year across both logs. The chart includes every dated finish.'+
+      (data.undated?' '+number(data.undated,"completion")+' without a finish date excluded from yearly totals.':'')+'</p>'+
+      (finished.length?'<div class="memory-insights"><section><h3>Most read authors</h3>'+authorList+'</section><section><h3>Highest rated</h3>'+
+        (rated||'<p class="memory-hint">Add a rating to a finished reading to see it here.</p>')+'</section><section><h3>Guide themes</h3>'+
+        (themes||'<p class="memory-hint">No guide themes for these titles.</p>')+'</section></div>'+
+        '<details class="memory-finished"><summary>All books finished in '+year+'</summary>'+listBooks(finished)+'</details>':
+        '<p class="memory-hint">Add a finish date to a reading to include it here.</p>')};
+  }
+  const views=new WeakMap();
+  function view(){
+    const all=collect(), current=localDate().slice(0,4);
+    const years=[...new Set([current,...all.notes.map(x=>x.date.slice(0,4)),...all.finishes.map(x=>x.date.slice(0,4))])].sort().reverse();
+    const recent=returns(all.notes);
+    const initial=years.find(y=>all.finishes.some(x=>x.date.startsWith(y))||all.notes.some(x=>x.date.startsWith(y)))||current;
+    const options=years.map(y=>'<option'+(initial===y?' selected':'')+'>'+y+'</option>').join("");
+    return '<section class="memory-room"><div class="memory-heading"><h2>Your year in books</h2><select aria-label="Review year" data-memory-year>'+options+'</select></div>'+
+      '<div class="memory-review"></div>'+
+      (recent.length?'<h2>From your journal</h2><div class="memory-pair">'+recent.map(({tag,list})=>noteCard(list[0],tag)).join("")+'</div>':'')+
+      '<div class="memory-heading"><h2>Threads in your notes</h2><select aria-label="Journal period" data-memory-period><option value="">All years</option>'+options.replace(" selected","")+'</select></div>'+
+      '<p class="memory-hint">Words and #tags you used in at least two books. Choose a thread to read the entries together.</p>'+
+      '<div class="memory-terms"></div><label class="memory-search">Search your journal<input data-memory-search type="search" placeholder="A phrase, book or author"></label>'+
+      '<div class="memory-count" role="status"></div><div class="memory-results memory-pair"></div><button type="button" class="button outline" data-memory-more hidden>More notes</button></section>';
+  }
+  function renderYear(room){
+    const {html,months}=yearReview(views.get(room).all,room.querySelector("[data-memory-year]").value);
+    room.querySelector(".memory-review").innerHTML=html;
+    views.get(room).months=months;
+  }
+  function search(room,reset=true){
+    const state=views.get(room),year=room.querySelector("[data-memory-period]").value;
+    if(reset)state.limit=8;
+    const q=fold(room.querySelector("[data-memory-search]").value.trim());
+    const matches=state.all.notes.filter(x=>x.date.startsWith(year)&&(state.term?words(x.text).has(state.term):
+      !q||fold([x.b.author,x.b.name,x.text].join(" ")).includes(q)));
+    for(const btn of room.querySelectorAll("[data-memory-term]"))btn.setAttribute("aria-pressed",String(btn.dataset.memoryTerm===state.term));
+    room.querySelector(".memory-count").textContent=number(matches.length,"note")+" · "+number(distinct(matches).length,"book");
+    room.querySelector(".memory-results").innerHTML=matches.slice(0,state.limit).map(x=>noteCard(x)).join("")||
+      '<p class="memory-hint">'+(state.all.notes.length?"No matching notes for this selection.":"Write a journal entry in a book or club log to start your collection.")+'</p>';
+    room.querySelector("[data-memory-more]").hidden=matches.length<=state.limit;
+  }
+  function terms(room){
+    const state=views.get(room),year=room.querySelector("[data-memory-period]").value;
+    state.term="";
+    const items=echoes(state.all.notes.filter(x=>x.date.startsWith(year)));
+    room.querySelector(".memory-terms").innerHTML=items.map(x=>'<button type="button" data-memory-term="'+s(x.name)+'">'+s(x.name)+' · '+x.count+'</button>').join("")||
+      '<span>Shared words will appear as you add notes to more books.</span>';
+    search(room);
+  }
+  function mount(body){
+    const room=body.querySelector(".memory-room");
+    views.set(room,{all:collect()});
+    renderYear(room);
+    terms(room);
+    room.addEventListener("change",e=>{
+      if(e.target.matches("[data-memory-year]"))renderYear(room);
+      if(e.target.matches("[data-memory-period]"))terms(room);
+    });
+    room.addEventListener("input",e=>{
+      if(!e.target.matches("[data-memory-search]"))return;
+      views.get(room).term="";
+      search(room);
+    });
+    room.addEventListener("click",e=>{
+      const btn=e.target.closest("button"),state=views.get(room);
+      if(!btn)return;
+      if(btn.hasAttribute("data-memory-month")){
+        const active=btn.getAttribute("aria-pressed")!=="true";
+        for(const m of room.querySelectorAll("[data-memory-month]"))m.setAttribute("aria-pressed",String(active&&btn===m));
+        const panel=room.querySelector(".memory-month");
+        const {items,notes}=state.months[btn.dataset.memoryMonth];
+        panel.hidden=!active;
+        panel.innerHTML=active?items.map(x=>'<p>'+display(x.date)+' · '+href(x.b.url,x.b.name,"text-link")+' · '+x.b.label+'</p>').join("")+
+          '<div class="memory-pair">'+notes.map(x=>noteCard(x)).join("")+'</div>':"";
+      }else if(btn.hasAttribute("data-memory-term")){
+        state.term=state.term===btn.dataset.memoryTerm?"":btn.dataset.memoryTerm;
+        room.querySelector("[data-memory-search]").value="";
+        search(room);
+      }else if(btn.hasAttribute("data-memory-more")){
+        state.limit+=8;
+        search(room,false);
+      }
+    });
+  }
+  return {home,view,mount};
 })();

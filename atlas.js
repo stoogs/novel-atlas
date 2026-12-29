@@ -192,7 +192,7 @@ function pageHead(label,heading,desc=""){
 }
 function footer(){
   return '<footer class="atlas-footer"><nav class="wrap footer-nav" aria-label="Footer navigation">'+
-    href("#/library","Library")+href("#/lists","Lists")+href("#/influences","Influences")+href("#/tracker","Tracker")+href("#/club","WC Book Club")+href("#/paths","Reading paths")+
+    href("#/library","Library")+href("#/lists","Lists")+href("#/influences","Influences")+href("#/tracker","Tracker")+(localTracker?href("#/tracker/memory","Literary memory"):"")+href("#/club","WC Book Club")+href("#/paths","Reading paths")+
     href("#/sources","Sources")+'<button type="button" data-back-top>Back to top ↑</button></nav></footer>';
 }
 
@@ -245,7 +245,8 @@ function home(){
   if(!picks.length)drawNovels();
   const scene=orbitMarkup(picks,"Discover",true);
   const trail=trails.get(orbitKey("Discover"));
-  return shelfLanding()+scene+'<section class="wrap selection">'+homeSelection(lensView(centre(trail),trail))+'</section>'+footer();
+  const desk=localTracker?readingDesk():"";
+  return (desk||shelfLanding())+scene+(desk?shelfLanding():"")+literaryMemory.home()+'<section class="wrap selection">'+homeSelection(lensView(centre(trail),trail))+'</section>'+footer();
 }
 
 function facet([id,label]){
