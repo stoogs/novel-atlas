@@ -6,7 +6,7 @@ const byline = w => w.authorId ? href(person(w.authorId),w.author,"author-link")
 const linksBar = () => '<div class="discovery-nav">'+href("#/lists","All lists","text-link")+
   href("#/influences","Influence tree","text-link")+href("#/library","Library","text-link")+'</div>';
 function tagsFor(w){
-  return '<div class="origin-tags">'+w.lists.map(k=>href(listsUrl(k),data.lists[k].name,"origin")).join("")+'</div>';
+  return '<div class="origin-tags" data-tag-work="'+s(w.id)+'">'+w.lists.map(k=>href(listsUrl(k),data.lists[k].name,"origin")).join("")+'</div>';
 }
 function clubLogs(w){
   return Object.entries(data.club).map(([year,items])=>{
@@ -159,6 +159,7 @@ async function startAtlas(){
   if(localTracker)await weeklyBackup.start();
   if(!Object.hasOwn(data.lists,shelf.collection))shelf.collection="";
   render(true);
+  coverBacks.start();
 }
 function listEditor(key=""){
   if (!customSnapshot) return '<div class="wrap">'+meta(listError)+'</div>';
