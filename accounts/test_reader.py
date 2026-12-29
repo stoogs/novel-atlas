@@ -104,6 +104,24 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as pw:
         phone.reload()
         expect(phone.locator('.future-added')).to_be_visible()
         print('PASS second device, persistence through restart, stale writes blocked, latest shelf on reload')
+        def export_journal(page,name):
+            page.goto(url+'/#/tracker/all')
+            with page.expect_download(timeout=6000) as export:
+                page.locator('[data-tracker-export]').click()
+            file=Path(temp)/name
+            export.value.save_as(file)
+            return file
+        file=export_journal(phone,'reader.md')
+        assert note in file.read_text() and 'Private views' in file.read_text()
+        p.goto(url+'/#/tracker/all')
+        for _ in range(2):
+            p.locator('[data-archive-file]').set_input_files(file)
+            p.locator('[data-archive-merge]').click()
+            expect(p.locator('.tracker-notice')).to_contain_text('Backup merged')
+            p.reload()
+        assert export_journal(p,'copy.md').read_bytes()==file.read_bytes()
+        assert note.encode() not in db.read_bytes()
+        print('PASS explicit Markdown transfer, encrypted restore and idempotent second import')
         phone.goto(url+'/account/')
         phone.get_by_role('button',name='Sign out').click()
         expect(phone.locator('[name=username]')).to_be_visible()

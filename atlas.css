@@ -1612,3 +1612,20 @@ h3{font-size:1.35rem}
  .five-bottom .orbit-marks{margin-block:2px}
 }
 .selection{scroll-margin-top:calc(var(--header-height) + 10px)}
+
+/* A readable journal download is available from every tracker tab. */
+.archive-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 18px;padding:13px 16px;border:1px solid #afa3dc44;background:linear-gradient(115deg,#231d39,#121726);border-radius:13px;color:#f4f1ff}
+.archive-bar>div:first-child{flex:1 1 270px;min-width:0}
+.archive-bar strong{font:400 1.28rem/1.15 var(--serif)}
+.archive-bar small{display:block;color:#cbc4df;font:400 .8rem/1.4 var(--sans);margin-top:3px}
+.tracker-body .archive-bar .button{font-size:.83rem;padding:10px 15px;min-height:36px;margin:0}
+.archive-bar [hidden]{display:none!important}
+.archive-preview{flex:1 0 100%;max-width:100%;border-top:1px solid #bba8ff44;padding-top:12px;overflow-wrap:anywhere}
+.archive-preview p{font:500 .9rem/1.55 var(--sans);color:var(--mint);margin:0}
+.archive-preview small{margin:4px 0 10px}
+.tracker-body .archive-preview .button{margin-right:8px}
+@media(max-width:520px){
+ .archive-bar{padding:10px;gap:7px}
+ .archive-bar>div:first-child{flex:1 0 100%}
+ .tracker-body .archive-bar>.button{flex:1;padding:9px 3px;font-size:.75rem}
+}

@@ -9,6 +9,52 @@ const storageProblem = "This browser couldn’t save your data. Check available 
 const scopes = ["tracker","club","lists"];
 const initialSnapshot = scope => ({revision:0,state:scope==="lists" ? {} : {schema:1,books:{},future:{}}});
 
+// Use one transaction for comparing revisions and committing all affected records.
+// Resolve after commit so a failed write never produces a "Saved" notice.
+function browserRecords(keys,updates=null) {
+  return new Promise((resolve,reject)=>{
+    const request = indexedDB.open(atlasDatabase,1);
+    request.onupgradeneeded = ()=>request.result.createObjectStore("records");
+    request.onerror = ()=>reject(new Error(storageProblem));
+    request.onsuccess = ()=>{
+      const db=request.result;
+      let tx, failure;
+      const results={};
+      try {
+        tx=db.transaction("records",updates?"readwrite":"readonly");
+        tx.oncomplete=()=>resolve(results);
+        tx.onabort=()=>reject(failure || new Error(storageProblem));
+        const store=tx.objectStore("records");
+        for(const key of keys) {
+          const read=store.get(key);
+          read.onsuccess=()=>{
+            const current=read.result || initialSnapshot(key);
+            if (!updates) {results[key]=current;return;}
+            if (current.revision!==updates[key].revision) {
+              failure=new Error("Another tab saved changes. Reload before editing again.");
+              tx.abort();
+              return;
+            }
+            results[key]={revision:current.revision+1,state:updates[key].state};
+            store.put(results[key],key);
+          };
+        }
+      } catch {
+        if (tx) tx.abort();
+        reject(new Error(storageProblem));
+      } finally {db.close();}
+    };
+  });
+}
+
+async function trackerRequest(scope, options) {
+  if (!scopes.includes(scope)) throw new Error("Unknown record type.");
+  if (!options) return (await browserRecords([scope]))[scope];
+  const update=JSON.parse(options.body);
+  checkDocument(scope,update.state);
+  return (await browserRecords([scope],{[scope]:update}))[scope];
+}
+
 const clubKeys = () => new Set(Object.values(data.club).flat().map(item=>item.id));
 
 function checkDocument(scope, state) {
@@ -79,76 +125,4 @@ function checkDocument(scope, state) {
       }
     }
   }
-}
-
-// Use one transaction for comparing revisions and committing all affected records.
-// Resolve after commit so a failed write never produces a "Saved" notice.
-function browserRecords(keys,updates=null) {
-  return new Promise((resolve,reject)=>{
-    const request = indexedDB.open(atlasDatabase,1);
-    request.onupgradeneeded = ()=>request.result.createObjectStore("records");
-    request.onerror = ()=>reject(new Error(storageProblem));
-    request.onsuccess = ()=>{
-      const db=request.result;
-      let tx, failure;
-      const results={};
-      try {
-        tx=db.transaction("records",updates?"readwrite":"readonly");
-        tx.oncomplete=()=>resolve(results);
-        tx.onabort=()=>reject(failure || new Error(storageProblem));
-        const store=tx.objectStore("records");
-        for(const key of keys) {
-          const read=store.get(key);
-          read.onsuccess=()=>{
-            const current=read.result || initialSnapshot(key);
-            if (!updates) {results[key]=current;return;}
-            if (current.revision!==updates[key].revision) {
-              failure=new Error("Another tab saved changes. Reload before editing again.");
-              tx.abort();
-              return;
-            }
-            results[key]={revision:current.revision+1,state:updates[key].state};
-            store.put(results[key],key);
-          };
-        }
-      } catch {
-        if (tx) tx.abort();
-        reject(new Error(storageProblem));
-      } finally {db.close();}
-    };
-  });
-}
-
-async function trackerRequest(scope, options) {
-  if (!scopes.includes(scope)) throw new Error("Unknown record type.");
-  if (!options) return (await browserRecords([scope]))[scope];
-  const update=JSON.parse(options.body);
-  checkDocument(scope,update.state);
-  return (await browserRecords([scope],{[scope]:update}))[scope];
-}
-
-async function exportBrowserRecords() {
-  const records = await browserRecords(scopes);
-  return {...records.tracker.state, club:records.club.state, lists:records.lists.state};
-}
-
-async function importBrowserRecords(backup, personal) {
-  const {club,lists,...tracker}=backup;
-  checkDocument("tracker",tracker);
-  mergeBackup(personal.state,tracker);
-  const updates={tracker:personal};
-  if (club!==undefined || lists!==undefined) {
-    checkDocument("club",club);
-    checkDocument("lists",lists);
-    const other=await browserRecords(["club","lists"]);
-    mergeBackup(other.club.state,club,clubKeys());
-    other.lists.state={...lists,...other.lists.state};
-    Object.assign(updates,other);
-  }
-  const keys=Object.keys(updates);
-  for (const key of keys) checkDocument(key,updates[key].state);
-  const result=await browserRecords(keys,updates);
-  if (result.lists) useLists(result.lists);
-  if (result.club) readingSnapshots.set("club",result.club);
-  return result.tracker;
 }

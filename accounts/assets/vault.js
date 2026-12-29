@@ -65,3 +65,5 @@ async function savePreferences(state){
     return true;
   }catch{return false;}
 }
+
+const accountArchive={accept(snapshot){preferences=snapshot;}};

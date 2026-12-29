@@ -43,7 +43,7 @@ tracker=(src/'tracker.js').read_text()
 tracker=replace(tracker,'Saved in this browser profile on this device. Use separate profiles on a shared computer. Export a backup before clearing site data or switching devices.',
                 'Saved to your account. Reload on another device to see changes. Keep exported backups private.')
 tracker=replace(tracker,'Saved in this browser.','Saved to your account.')
-tracker=replace(tracker,'Backup merged in this browser.','Backup merged into your account.')
+
 (public/'tracker.js').write_text(tracker)
 connections=(src/'connections.js').read_text()
 connections=replace(connections,'async function startAtlas(){','''async function startAtlas(){
