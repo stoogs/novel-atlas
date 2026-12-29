@@ -579,7 +579,7 @@ function render(initial=false){
     pageName="Library";
     results();
   }else if(route==="tracker" && (!id || Object.hasOwn(trackerTabs,id))){
-    main.innerHTML=trackerPage(id || "reading");
+    main.innerHTML=trackerPage(id || "shelf");
     pageName="Reading tracker";
   }else if(route==="club" && data.club[id || "2026"]){
     main.innerHTML=clubPage(id || "2026",section);
