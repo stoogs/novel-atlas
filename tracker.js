@@ -381,14 +381,8 @@ function fillTracker(body) {
   } else {
     const tab = body.dataset.trackerTab;
     const personal = tab==="shelf" || tab==="shopping";
-    body.innerHTML = trackerNotice()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
-      (personal || tab==="future" ? futureForms(tab) : '')+
-      '<details class="tracker-card"><summary>Reading backup</summary>'+
-      '<p>Export your reading records, journals, future reading, shelf and shopping list.'+
-      (browserStorage ? ' This includes WC journals and custom lists.' : '')+' Import adds missing entries and keeps existing edits.</p>'+
-      '<button type="button" class="button outline" data-tracker-export>Export backup</button>'+
-      '<form data-reading-action="import"><label>Backup file<input type="file" name="backup" accept=".json,application/json" required></label>'+
-      '<button type="submit" class="button">Import backup</button></form></details>';
+    body.innerHTML = trackerNotice()+readingArchive.controls()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
+      (personal || tab==="future" ? futureForms(tab) : '');
     restoreOrbits(body);
   }
 }
@@ -484,17 +478,7 @@ async function applyReadingAction(state, form, submitter) {
       if (works.has(id)) state.books[id].status = recordedFinish(state.books[id]) ? "finished" : "unread";
       else delete state.future[id];
       break;
-    case "import": {
-      const file = fields.get("backup");
-      if (file.size > (browserStorage ? 32 : 8) * 1024 * 1024) throw new Error("That backup is too large.");
-      let backup;
-      try { backup = JSON.parse(await file.text()); }
-      catch { throw new Error("Choose a valid JSON backup."); }
-      if (browserStorage) return backup;
-      if (backup?.club || backup?.lists) throw new Error("Open this full backup in the hosted edition to restore club and list records.");
-      mergeBackup(state,backup);
-      break;
-    }
+
   }
 }
 
@@ -517,10 +501,8 @@ document.addEventListener("submit", async event => {
   if (submitter) submitter.disabled = true;
   try {
     const {revision,state} = structuredClone(readingSnapshots.get(scope));
-    const backup = await applyReadingAction(state,form,submitter);
-    const saved = browserStorage && form.dataset.readingAction==="import"
-      ? await importBrowserRecords(backup,{revision,state})
-      : await trackerRequest(scope,{
+    await applyReadingAction(state,form,submitter);
+    const saved = await trackerRequest(scope,{
       method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
     });
     readingSnapshots.set(scope,saved);
@@ -539,9 +521,7 @@ document.addEventListener("submit", async event => {
         setTimeout(()=>notice.textContent="",1800);
         return;
       }
-      const imported = form.dataset.readingAction === "import";
-      notice.textContent = browserStorage ? (imported ? "Backup merged in this browser." : "Saved in this browser.") :
-        (imported ? "Backup merged into the project." : "Saved to the project.");
+      notice.textContent = browserStorage ? "Saved in this browser." : "Saved to the project.";
       notice.tabIndex = -1;
       notice.focus({preventScroll:true});
     }
@@ -570,17 +550,7 @@ document.addEventListener("click", async event => {
     panel.querySelector("summary").focus({preventScroll:true});
   } else if (control?.matches("[data-tracker-retry]")) {
     loadTracker(control.closest(".tracker-body"));
-  } else if (control?.matches("[data-tracker-export]") && readingSnapshots.has("tracker")) {
-    let backup;
-    try { backup = browserStorage ? await exportBrowserRecords() : readingSnapshots.get("tracker").state; }
-    catch { control.closest(".tracker-body").querySelector(".tracker-notice").textContent="Backup unavailable. Reopen the tracker and try again."; return; }
-    const file = new Blob([JSON.stringify(backup,null,2)+"\n"], {type:"application/json"});
-    const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "Novel-Atlas-Reading-"+localDate()+".json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url),1000);
+
   }
 });
 
@@ -675,3 +645,397 @@ function clubPage(year, identifier) {
     '<div class="tracker-body" data-tracker-scope="club">'+unavailableTracker()+'</div>'+
     '<nav class="adjacent" aria-label="Suggested reading order">'+adjacent+'</nav></div></div>'+footer()+'</section>';
 }
+
+/* A journal a reader can open without Atlas. Only visible Markdown carries data.
+   Guide links disambiguate editions. Personal IDs are never printed. */
+const readingArchive=(()=>{
+  const bookRoot="https://stoogs.github.io/novel-atlas/#/";
+  const sections=["Personal library","Books added by hand","WC Book Club","My lists","Favourite filters"];
+  const heading="# Novel Atlas reading journal";
+  const ending="*End of reading journal*";
+  const account=typeof accountArchive!=="undefined";
+  const clubIndex=()=>new Map(Object.entries(data.club).flatMap(([year,list])=>list.map(x=>[x.id,{...x,year}])));
+  const text=x=>String(x??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+    .replaceAll("\r","&#13;").replaceAll("\n","&#10;").replace(/([\\*_[\]~\x60])/g,"\\$1");
+  const plain=x=>x.replace(/\\([\\*_[\]~\x60])/g,"$1").replaceAll("&#10;","\n").replaceAll("&#13;","\r")
+    .replaceAll("&lt;","<").replaceAll("&gt;",">").replaceAll("&amp;","&");
+  const link=(id,item=works.get(id))=>"["+text(item.title)+"]("+bookRoot+(item.year?"club/"+item.year+"/":"book/")+id+")";
+  const field=(label,value)=>"- **"+label+"** "+text(value);
+  const yes=flag=>flag?"Yes":"No";
+  const valueOf=(labels,value)=>Object.keys(labels).find(key=>labels[key]===value);
+  const noteText=line=>line.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll("![","&#33;[").replaceAll("\r","&#13;");
+  const notePlain=line=>line.replaceAll("&#13;","\r").replaceAll("&#33;[","![").replaceAll("&lt;","<").replaceAll("&amp;","&");
+  const manualKeys=state=>new Set([...Object.keys(state.future),...Object.keys(state.holdings||{}).filter(id=>!works.has(id))]);
+  const allKeys=state=>new Set([...Object.keys(state.books),...Object.keys(state.holdings||{}).filter(id=>works.has(id))]);
+  const empty=()=>({schema:1,books:{},future:{}});
+  function format({tracker,club,lists,favourites}){
+    const clubs=clubIndex();
+    const lines=[heading,"","Exported "+localDate()];
+    const section=n=>lines.push("","## "+sections[n]);
+    const entry=name=>lines.push("","### "+name,"");
+    const add=(name,value)=>lines.push(field(name,value));
+    function record(item){
+      add("Status",readingStatus[item.status]);
+      for(const [i,r] of Object.values(item.reads).entries()){
+        lines.push("","#### Reading "+(i+1),"");
+        if(r.start)add("Started",r.start);
+        if(r.finish)add("Finished",r.finish);
+        add("Completed",yes(r.completed));
+        if(r.rating!==null)add("Rating",r.rating.toFixed(1)+" / 5");
+      }
+      for(const note of Object.values(item.journal)){
+        lines.push("","#### Journal · "+note.date,"");
+        for(const line of note.text.split("\n"))lines.push("> "+noteText(line));
+      }
+    }
+    section(0);
+    for(const id of allKeys(tracker)){
+      entry(link(id));
+      if(works.get(id).author)add("Author",works.get(id).author);
+      if(tracker.holdings?.[id])add("Shelf",holdingLabels[tracker.holdings[id].status]);
+      if(tracker.books[id])record(tracker.books[id]);
+    }
+    section(1);
+    for(const id of manualKeys(tracker)){
+      const hold=tracker.holdings?.[id], item=tracker.future[id]||hold;
+      entry(text(item.title));
+      if(item.author)add("Author",item.author);
+      add("Future reading",yes(!!tracker.future[id]));
+      if(hold)add("Shelf",holdingLabels[hold.status]);
+    }
+    section(2);
+    for(const [id,item] of Object.entries(club.books)){
+      const w=clubs.get(id);
+      entry(link(id,w));
+      add("Author",w.author);
+      add("Club year",w.year);
+      record(item);
+    }
+    section(3);
+    for(const list of Object.values(lists)){
+      entry(text(list.name));
+      for(const id of list.ids)lines.push("- "+link(id));
+      for(const other of list.pending)add("Unmatched title",other);
+    }
+    section(4);
+    for(const item of favourites){
+      entry(text(item.name));
+      const f=item.settings;
+      lines.push("- **Starting book** "+link(item.id));
+      add("Shelf filter",shelfScopes[f.scope]);
+      add("Hide read books",yes(f.hideRead));
+      for(const [key,topic] of [[f.filter,f.topic],...f.extras]){
+        add("Connection",orbitKinds[key]);
+        if(topic)add("Topic",topic);
+      }
+    }
+    lines.push("",ending,"");
+    return lines.join("\n");
+  }
+
+  function parse(source){
+    const lines=source.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").split("\n");
+    let i=0;
+    const require=ok=>{
+      if(!ok)throw new Error("Check the Markdown near line "+Math.max(1,i)+". Use a complete Novel Atlas export and keep its headings.");
+    };
+    const peek=()=>{
+      while(i<lines.length&&!lines[i].trim())i++;
+      return lines[i]??"";
+    };
+    const take=()=>{const line=peek();i++;return line;};
+    const has=label=>peek().startsWith("- **"+label+"** ");
+    function get(label,fallback){
+      if(!has(label)&&fallback!==undefined)return fallback;
+      require(has(label));
+      return plain(take().slice(label.length+7));
+    }
+    function bool(label){
+      const value=get(label);
+      require(["Yes","No"].includes(value));
+      return value==="Yes";
+    }
+    function choice(labels,label){
+      const key=valueOf(labels,get(label));
+      require(key);
+      return key;
+    }
+    const clubs=clubIndex();
+    function linked(line,wc=false){
+      const marker="]("+bookRoot;
+      const pos=line.lastIndexOf(marker);
+      require(line.startsWith("[")&&pos>0&&line.endsWith(")"));
+      const path=line.slice(pos+marker.length,-1);
+      const id=path.split("/").at(-1);
+      const w=wc?clubs.get(id):works.get(id);
+      require(w&&path===(wc?"club/"+w.year+"/":"book/")+id);
+      return id;
+    }
+    const titleLine=()=>{const value=take().slice(4);require(value.trim());return value;};
+    function record(){
+      const result={status:choice(readingStatus,"Status"),reads:{},journal:{}};
+      while(peek().startsWith("#### ")){
+        const line=take();
+        if(/^#### Reading [1-9]\d*$/.test(line)){
+          const start=get("Started",""),finish=get("Finished",""),completed=bool("Completed");
+          const rating=get("Rating","");
+          require(!rating||/^[1-5](?:\.\d)? \/ 5$/.test(rating));
+          result.reads[newId()]={start,finish,completed,rating:rating?Number(rating.split(" ")[0]):null};
+        }else{
+          require(line.startsWith("#### Journal · "));
+          const date=line.slice("#### Journal · ".length), parts=[];
+          while(/^>(?: |$)/.test(peek()))parts.push(notePlain(take().slice(2)));
+          require(parts.length);
+          result.journal[newId()]={date,text:parts.join("\n")};
+        }
+      }
+      return result;
+    }
+    const tracker=empty(),club=empty(),lists={},favourites=[];
+    require(take()===heading);
+    require(/^Exported \d{4}-\d\d-\d\d$/.test(take()));
+    for(const [n,section] of sections.entries()){
+      require(take()==="## "+section);
+      while(peek().startsWith("### ")){
+        const name=titleLine();
+        if(n===0){
+          const id=linked(name);
+          require(!tracker.books[id]&&!tracker.holdings?.[id]);
+          get("Author","");
+          if(has("Shelf"))(tracker.holdings??={})[id]={status:choice(holdingLabels,"Shelf")};
+          if(has("Status"))tracker.books[id]=record();
+          require(tracker.books[id]||tracker.holdings?.[id]);
+        }else if(n===1){
+          const item={title:plain(name),author:get("Author","")},id=newId();
+          if(bool("Future reading"))tracker.future[id]=item;
+          if(has("Shelf"))(tracker.holdings??={})[id]={...item,status:choice(holdingLabels,"Shelf")};
+          require(tracker.future[id]||tracker.holdings?.[id]);
+        }else if(n===2){
+          const id=linked(name,true);
+          require(!club.books[id]);
+          get("Author","");
+          require(get("Club year")===clubs.get(id).year);
+          club.books[id]=record();
+        }else if(n===3){
+          const item={name:plain(name),ids:[],pending:[]};
+          while(peek().startsWith("- ["))item.ids.push(linked(take().slice(2)));
+          while(has("Unmatched title"))item.pending.push(get("Unmatched title"));
+          lists[newId()]=item;
+        }else{
+          require(has("Starting book"));
+          const id=linked(take().slice("- **Starting book** ".length));
+          const settings=lensSettings();
+          settings.scope=choice(shelfScopes,"Shelf filter");
+          settings.hideRead=bool("Hide read books");
+          const rules=[];
+          while(has("Connection")){
+            const kind=choice(orbitKinds,"Connection"), topic=get("Topic","");
+            require(!rules.some(r=>r[0]===kind)&&rules.length<12&&topic.length<=500);
+            rules.push([kind,topic]);
+          }
+          require(rules.length&&guideIds.includes(id)&&plain(name).length<=60);
+          writeRows(settings,rules);
+          favourites.push({id,name:plain(name),settings});
+        }
+      }
+    }
+    require(take()===ending&&peek()==="");
+    checkDocument("tracker",tracker);
+    checkDocument("club",club);
+    checkDocument("lists",lists);
+    return {tracker,club,lists,favourites};
+  }
+
+  // Keep the larger occurrence count for each exact value. This preserves even
+  // intentionally identical same-day entries without multiplying them on replay.
+  function missing(incoming,current,key=x=>x){
+    const counts=new Map();
+    for(const value of current)counts.set(key(value),(counts.get(key(value))||0)+1);
+    return incoming.filter(value=>{
+      const k=key(value), total=counts.get(k)||0;
+      if(total)counts.set(k,total-1);
+      return !total;
+    });
+  }
+  function mergeEntries(state,imported){
+    for(const [id,record] of Object.entries(imported.books)){
+      const present=state.books[id];
+      if(!present){state.books[id]=record;continue;}
+      for(const field of ["reads","journal"]){
+        const signature=field==="reads"?r=>JSON.stringify([r.start,r.finish,r.completed,r.rating]):r=>JSON.stringify([r.date,r.text]);
+        const add=missing(Object.values(record[field]),Object.values(present[field]),signature);
+        present[field]={...Object.fromEntries(add.map(value=>[newId(),value])),...present[field]};
+      }
+    }
+    for(const [id,hold] of Object.entries(imported.holdings||{})){
+      if(works.has(id))(state.holdings??={})[id]??=hold;
+    }
+    const available=new Map();
+    const key=item=>JSON.stringify([item.title.trim().toLowerCase(),item.author.trim().toLowerCase()]);
+    for(const id of manualKeys(state)){
+      const k=key(state.future[id]||state.holdings[id]);
+      if(!available.has(k))available.set(k,[]);
+      available.get(k).push(id);
+    }
+    for(const id of manualKeys(imported)){
+      const hold=imported.holdings?.[id], item=imported.future[id]||hold;
+      const match=available.get(key(item))?.shift()||newId();
+      const {title,author}=state.future[match]||state.holdings?.[match]||item;
+      if(imported.future[id])state.future[match]??={title,author};
+      if(hold)(state.holdings??={})[match]??={title,author,status:hold.status};
+    }
+  }
+  function combine(current,incoming){
+    mergeEntries(current.tracker,incoming.tracker);
+    mergeEntries(current.club,incoming.club);
+    const named=(values,name)=>values.find(v=>v.name.toLowerCase()===name.toLowerCase());
+    for(const list of Object.values(incoming.lists)){
+      const prior=named(Object.values(current.lists),list.name);
+      if(!prior)current.lists[newId()]=list;
+      else{
+        prior.ids=[...new Set([...prior.ids,...list.ids])];
+        prior.pending=prior.pending.concat(missing(list.pending,prior.pending));
+      }
+    }
+    for(const item of incoming.favourites){
+      const same=current.favourites.filter(f=>f.id===item.id&&JSON.stringify(f.settings)===JSON.stringify(item.settings));
+      let label=item.name;
+      for(let n=2;named(current.favourites,label)&&!named(same,label);n++){
+        const suffix=" ("+n+")";
+        label=item.name.slice(0,60-suffix.length)+suffix;
+      }
+      if(!named(same,label))current.favourites.push({...item,name:label});
+    }
+  }
+  const scopes=["tracker","club","lists"];
+  async function snapshot(){
+    const stores=browserStorage?await browserRecords(account?[...scopes,"favourites"]:scopes):
+      Object.fromEntries(await Promise.all(scopes.map(async k=>[k,await trackerRequest(k)])));
+    const fav=account?stores.favourites.state:favouriteState();
+    const document={favourites:fav.items};
+    for(const k of scopes){
+      document[k]=stores[k].state;
+      checkDocument(k,document[k]);
+    }
+    return {stores,fav,document};
+  }
+  function summary(doc){
+    const counts=[...Object.values(doc.tracker.books),...Object.values(doc.club.books)];
+    const amount=key=>counts.reduce((sum,r)=>sum+Object.keys(r[key]).length,0);
+    const count=(n,label,plural=label+"s")=>n+" "+(n===1?label:plural);
+    return [count(allKeys(doc.tracker).size,"catalogue book"),manualKeys(doc.tracker).size+" added by hand",
+      count(Object.keys(doc.club.books).length,"club record"),count(amount("reads"),"reading"),
+      count(amount("journal"),"journal entry","journal entries"),count(Object.keys(doc.lists).length,"list"),
+      count(doc.favourites.length,"favourite filter")].join(" · ");
+  }
+  async function restore(file){
+    const {stores,document:current,fav}=await snapshot();
+    const previous=Object.fromEntries(Object.entries(stores).map(([k,v])=>[k,JSON.stringify(v.state)]));
+    if(file.legacy){
+      const {club,lists,...tracker}=file.legacy;
+      checkDocument("tracker",tracker);
+      mergeBackup(current.tracker,tracker);
+      if(club!==undefined||lists!==undefined){
+        checkDocument("club",club);
+        checkDocument("lists",lists);
+        mergeBackup(current.club,club,clubKeys());
+        Object.assign(current.lists,{...lists,...current.lists});
+      }
+    }else combine(current,file);
+    for(const k of scopes)checkDocument(k,current[k]);
+    const changes=Object.fromEntries(Object.entries(stores).filter(([k,v])=>previous[k]!==JSON.stringify(v.state)));
+    const keys=Object.keys(changes);
+    const saved=!keys.length?{}:browserStorage?await browserRecords(keys,changes):await saveProjectArchive(changes);
+    for(const k of ["tracker","club"])readingSnapshots.set(k,saved[k]||stores[k]);
+    useLists(saved.lists||stores.lists);
+    if(account)accountArchive.accept(saved.favourites||stores.favourites);
+    else if(!file.legacy&&file.favourites.length&&!await writeFavourites(fav))
+      return "Reading records merged. Favourite filters could not be saved. Check browser storage and retry the import.";
+    return "Backup merged. Existing records kept. "+summary(current);
+  }
+  async function read(file){
+    if(!file||file.size>64*1024*1024)throw new Error("Choose an Atlas reading backup under 64 MB.");
+    const source=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(source.trimStart().startsWith("{")){
+      let legacy;
+      try{legacy=JSON.parse(source);}catch{throw new Error("Invalid reading data. Check your backup.");}
+      return {legacy};
+    }
+    return parse(source);
+  }
+  function controls(){
+    return '<div class="archive-bar"><div><strong>Reading backup</strong><small>All saved books, journals, lists and filters. Keep this readable file private.</small></div>'+
+      '<button type="button" class="button" data-tracker-export>Export Markdown ↓</button>'+
+      '<button type="button" class="button outline" data-archive-choose>Import Markdown ↑</button>'+
+      '<input type="file" aria-label="Backup file" accept=".md,.markdown,text/markdown,.json" hidden data-archive-file>'+
+      '<div class="archive-preview" hidden></div></div>';
+  }
+  const pending=new WeakMap();
+  function preview(body){
+    return body.querySelector(".archive-preview");
+  }
+  document.addEventListener("change",async event=>{
+    const input=event.target;
+    if(!input.matches("[data-archive-file]")||!input.files.length)return;
+    const body=input.closest(".tracker-body"), box=preview(body), file=input.files[0];
+    input.value="";
+    if(readingSaving)return;
+    pending.delete(body);
+    const request=Symbol();
+    box.request=request;
+    box.hidden=false;
+    box.textContent="Checking file…";
+    body.querySelector(".tracker-notice").textContent="";
+    try{
+      const data=await read(file);
+      if(box.request!==request||!box.isConnected)return;
+      pending.set(body,data);
+      box.innerHTML='<p></p><small>Existing status and ownership stay in place. Different notes and readings are kept, even on the same date.</small>'+
+        '<button class="button" data-archive-merge>Import backup</button><button class="button outline" data-archive-cancel>Cancel</button>';
+      box.querySelector("p").textContent=file.name+" · "+(data.legacy?"Earlier Atlas backup":summary(data));
+      box.querySelector("button").focus({preventScroll:true});
+    }catch(error){
+      if(box.request!==request||!box.isConnected)return;
+      box.hidden=true;
+      body.querySelector(".tracker-notice").textContent=error.message;
+    }
+  });
+  document.addEventListener("click",async event=>{
+    const button=event.target.closest(".archive-bar button");
+    if(!button)return;
+    const body=button.closest(".tracker-body"),box=preview(body);
+    const notice=body.querySelector(".tracker-notice");
+    if(readingSaving){notice.textContent="Wait for the current save to finish.";return;}
+    if(button.hasAttribute("data-archive-choose"))return body.querySelector("[data-archive-file]").click();
+    if(button.hasAttribute("data-archive-cancel")){
+      pending.delete(body);box.hidden=true;return;
+    }
+    readingSaving=true;
+    button.disabled=true;
+    try{
+      if(button.hasAttribute("data-tracker-export")){
+        const {document:records}=await snapshot();
+        const markdown=format(records);
+        parse(markdown);
+        const file=new Blob([markdown],{type:"text/markdown;charset=utf-8"});
+        const url=URL.createObjectURL(file);
+        const a=document.createElement("a");
+        a.href=url;
+        a.download="Novel-Atlas-Journal-"+localDate()+".md";
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),2000);
+        notice.textContent=file.size>64*1024*1024?"Markdown prepared. This file exceeds the 64 MB import limit. Keep the original data.":"Markdown prepared. "+summary(records);
+      }else if(pending.has(body)){
+        const message=await restore(pending.get(body));
+        pending.delete(body);
+        if(body.isConnected){
+          fillTracker(body);
+          refreshMarks();
+          body.querySelector(".tracker-notice").textContent=message;
+        }
+      }
+    }catch(error){notice.textContent=error.message||"Backup unavailable. Reload and try again.";}
+    finally{readingSaving=false;button.disabled=false;}
+  });
+  return {controls,format,parse};
+})();
