@@ -306,14 +306,30 @@ function compareFuture(a,b) {
   return a.title.localeCompare(b.title, "en");
 }
 
+// Until the reader arranges their queue, the editorial ranking stays live.
+function futureSort(state){
+  if(!state.futureOrder)return compareFuture;
+  const rank=new Map(state.futureOrder.map((id,i)=>[id,i]));
+  return (a,b)=>((rank.get(a.id)??rank.size)-(rank.get(b.id)??rank.size))||compareFuture(a,b);
+}
+function reconcileQueue(state){
+  if(!state.futureOrder)return;
+  const pending=new Set(Object.keys(state.books).filter(id=>state.books[id].status==="future"));
+  const retained=state.futureOrder.filter(id=>pending.delete(id));
+  state.futureOrder=retained.concat([...pending]);
+  if(!state.futureOrder.length)delete state.futureOrder;
+}
+
 function trackerRows(state, tab) {
   const entries = catalogueRows(state,tab);
   if (tab === "future") entries.push(...Object.entries(state.future).map(([id,item]) => ({...item,id})));
   const future = tab === "future";
-  entries.sort(future ? compareFuture : (a,b) => a.title.localeCompare(b.title, "en"));
+  entries.sort(future ? futureSort(state) : (a,b) => a.title.localeCompare(b.title, "en"));
   const empty = {reading:"Your current reading will appear here.", finished:"Your completed books will appear here.",
     future:"Add books you want to read.", all:"Your reading records and book journals will appear here."};
-  const guidance = future && entries.some(item => data.readings[item.id])
+  const guidance = future && state.futureOrder
+    ? '<h3>Your reading order</h3>'+href("#/tracker/shelf","Rearrange on My shelf ↗","text-link")
+    : future && entries.some(item => data.readings[item.id])
     ? '<h3>Suggested reading order</h3>'+meta("Starts with easier books, then compares effort and the slower reading estimate. Greater depth breaks ties.")
     : "";
   return entries.length ? guidance+orbitOption(entries.map(x=>x.id),trackerTabs[tab])+'<ol class="tracker-list">'+entries.map((item,index) => {
@@ -328,7 +344,7 @@ function trackerRows(state, tab) {
       ? meta([scoreLabel("difficulty",profile.difficulty),scoreLabel("effort",profile.effort),
               durationText(length),scoreLabel("depth",profile.depth)].filter(Boolean).join(" · "))
       : meta("Reading estimate open");
-    const number = future && profile && length && !length.assumed ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
+    const number = future && (state.futureOrder || profile && length && !length.assumed) ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
     const jacket = data.covers[item.id];
     const thumbnail = jacket ? '<a href="'+book(item.id)+'" tabindex="-1" aria-hidden="true"><img data-jacket="'+s(item.id)+'" class="record-art" src="'+jacket.asset+'" alt=""></a>' : '';
     return '<li>'+thumbnail+'<div class="record-copy"><h3>'+number+name+'</h3><div class="metadata">'+(item.record ? byline(works.get(item.id)) : s(item.author))+
@@ -537,6 +553,7 @@ document.addEventListener("submit", async event => {
   try {
     const {revision,state} = structuredClone(readingSnapshots.get(scope));
     await applyReadingAction(state,form,submitter);
+    if(scope==="tracker")reconcileQueue(state);
     const saved = await trackerRequest(scope,{
       method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
     });
@@ -708,16 +725,14 @@ const readingShelf=(()=>{
     for(const id of new Set([...Object.keys(state.books),...Object.keys(state.holdings||{})])){
       const record=state.books[id]||emptyBook(),status=record.status;
       const owned=state.holdings?.[id]?.status==="owned";
-      const finished=recordedFinish(record);
       const group=status==="reading"||status==="paused"?"reading":status==="future"?"future":
-        status==="stopped"?"stopped":status==="finished"||finished?"finished":"unread";
+        status==="stopped"?"stopped":status==="finished"?"finished":"unread";
       if(group==="unread"&&!owned)continue;
       const finish=Object.values(record.reads).reduce((date,v)=>v.finish>date?v.finish:date,"");
       rows[group].push({id,record,status,owned,finish,title:title(id)});
     }
     for(const [key,items] of Object.entries(rows)){
-      items.sort((a,b)=>{
-        if(key==="future")return compareFuture(a,b);
+      items.sort(key==="future"?futureSort(state):(a,b)=>{
         if(key==="finished"&&a.finish!==b.finish)return b.finish.localeCompare(a.finish);
         if(key==="reading"&&a.status!==b.status)return a.status==="reading"?-1:1;
         return a.title.localeCompare(b.title,"en");
@@ -730,14 +745,20 @@ const readingShelf=(()=>{
     const [,read]=deskReading(record);
     const p=read.progress;
     const length=readingLength(id);
-    const meter=p?'<div class="leaf-progress"><progress aria-label="Pages read" value="'+p.page+'" max="'+p.total+'"></progress>'+
-      '<span>p. '+p.page.toLocaleString()+' of '+p.total.toLocaleString()+'</span></div>':
-      '<small>'+(read.start?"Started "+s(read.start):length?durationText(length)+" to read":"Start a reading log")+'</small>';
+    const total=p?.total??(length?.assumed?"":length?.pages||"");
+    const meter='<div class="leaf-progress">'+(p?'<progress aria-label="Pages read" value="'+p.page+'" max="'+p.total+'"></progress>':
+      '<small>'+(read.start?"Started "+s(read.start):length?durationText(length)+" to read":"Start a reading log")+'</small>')+
+      '<button class="edit-page" type="button" aria-expanded="false" aria-label="Update page for '+s(item.title)+'">'+
+      (p?'p. '+p.page.toLocaleString()+' of '+p.total.toLocaleString():'Set page')+' <span aria-hidden="true">✎</span></button></div>'+
+      '<form class="leaf-editor" hidden data-item="'+s(id)+'"><div>'+
+      '<label>Page<input type="number" inputmode="numeric" name="page" min="0" max="999999" required value="'+(p?.page??0)+'"></label>'+
+      '<label>Of<input type="number" inputmode="numeric" name="total" min="1" max="999999" required value="'+total+'"></label></div>'+
+      '<button type="submit">Save</button><button type="button" data-cancel-page>Cancel</button><small role="alert"></small></form>';
     return '<div class="shelf-caption right-leaf"><span class="leaf-label">'+(status==="paused"?"Paused":"Reading")+'</span>'+
       '<h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+meter+
       href(book(id),"Open book ↗","leaf-open")+'</div>';
   }
-  function card(key,item){
+  function card(key,item,index){
     const {id,owned,finish}=item;
     const open=key==="reading";
     const symbol=key==="finished"||key==="future"?
@@ -746,17 +767,19 @@ const readingShelf=(()=>{
     const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div></div>';
     const remove=owned?'<form data-reading-action="hold" data-item="'+s(id)+'"><button type="submit" class="holding-link" value="" aria-label="Remove '+s(item.title)+' from owned books" title="Remove ownership">×</button></form>':"";
     return '<li data-shelf-book="'+s(id)+'">'+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
-      '<div class="shelf-foot">'+coverMark(id)+(key==="finished"&&finish?'<time datetime="'+s(finish)+'">'+s(finish)+'</time>':"")+
+      '<div class="shelf-foot"><button type="button" class="shelf-grip" aria-label="Move '+s(item.title)+'" title="Drag or choose where to move this book">'+
+      '<svg width="11" height="14" viewBox="0 0 11 14" fill="currentColor" aria-hidden="true">'+[2,7,12].map(y=>'<circle cx="3" cy="'+y+'" r="1.4"/><circle cx="8" cy="'+y+'" r="1.4"/>').join("")+'</svg>'+
+      (key==="future"?String(index+1)+" · ":"")+'Move</button>'+coverMark(id)+(key==="finished"&&finish?'<time datetime="'+s(finish)+'">'+s(finish)+'</time>':"")+
       remove+'</div></li>';
   }
-  function shelves(rows){
+  function shelves(rows,state){
     const sections=rows.map(([key,items])=>{
       const route=key==="finished"?"finished":key==="reading"?"reading":key==="future"?"future":null;
       const heading=route?href("#/tracker/"+route,labels[key]):labels[key];
       return '<section class="shelf-group" data-shelf-group="'+key+'" aria-labelledby="shelf-'+key+'">'+
         '<div class="shelf-divider"><h2 tabindex="-1" id="shelf-'+key+'">'+heading+' <span>'+items.length+'</span></h2>'+ornament+
-        (key==="future"?href("#/tracker/future","Suggested order ↗","text-link"):"")+'</div>'+
-        '<ul class="shelf-run">'+items.map(item=>card(key,item)).join("")+'</ul></section>';
+        (key==="future"?(state.futureOrder?'<button type="button" class="reset-order">Use suggested order</button>':href("#/tracker/future","Suggested order ↗","text-link")):"")+'</div>'+
+        '<ul class="shelf-run">'+items.map((item,i)=>card(key,item,i)).join("")+'</ul></section>';
     }).join("");
     return '<div class="personal-shelf unified-shelf">'+(sections||'<p class="tracker-empty">Your shelf is empty. Add a book below or mark one as reading, finished or to read.</p>')+'</div>';
   }
@@ -767,14 +790,14 @@ const readingShelf=(()=>{
   function view(state){
     const rows=groups(state);
     return '<div class="shelf-toolbar"><div class="shelf-tools">'+bar(rows)+'<button class="button" type="button" data-add-title>+ Add book</button></div>'+
-      orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+shelves(rows)+
+      orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+shelves(rows,state)+
       '<div class="add-caption"><h2>Add a book</h2>'+href("#/tracker/future","Future reading","text-link")+'</div>';
   }
   function update(state){
     const shelf=document.querySelector(".unified-shelf");
     if(!shelf)return;
     const rows=groups(state);
-    shelf.outerHTML=shelves(rows);
+    shelf.outerHTML=shelves(rows,state);
     document.querySelector(".shelf-jumps").outerHTML=bar(rows);
   }
   document.addEventListener("click",event=>{
@@ -784,7 +807,312 @@ const readingShelf=(()=>{
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
   });
-  return {view,update};
+  return {view,update,labels,icon};
+})();
+
+/* Shelf gestures, progress and keyboard moves all commit through the same revision check. */
+(()=>{
+  const {labels,icon}=readingShelf;
+  const snapshot=()=>readingSnapshots.get("tracker");
+  const bookNode=id=>document.querySelector('[data-shelf-book="'+CSS.escape(id)+'"]');
+  const getQueue=state=>catalogueRows(state,"future").sort(futureSort(state)).map(item=>item.id);
+  let timer,toast,dialog,drag,frame;
+  function notify(message,undo){
+    clearTimeout(timer);
+    toast?.remove();
+    toast=document.createElement("div");
+    toast.className="shelf-toast";
+    toast.setAttribute("role","status");
+    toast.textContent=message;
+    if(undo){
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent="Undo";
+      button.addEventListener("click",undo);
+      toast.append(button);
+    }
+    document.body.append(toast);
+    timer=setTimeout(()=>toast.remove(),undo?8000:5000);
+  }
+  async function commit(id,change,message,undoable=true,revision=snapshot()?.revision){
+    if(readingSaving)return notify("A save is in progress. Try again in a moment.");
+    const before=snapshot(),shelf=document.querySelector(".unified-shelf");
+    if(!shelf||before?.revision!==revision)return notify("Your shelf changed. Check the latest order and try again.");
+    readingSaving=true;
+    shelf.setAttribute("aria-busy","true");
+    try{
+      const state=change(structuredClone(before.state));
+      if(!state)return;
+      reconcileQueue(state);
+      checkDocument("tracker",state);
+      const saved=await trackerRequest("tracker",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,state})});
+      readingSnapshots.set("tracker",saved);
+      if(!shelf.isConnected)return;
+      // Preserve unfinished edits on other books and the add-book form.
+      const drafts=Array.from(shelf.querySelectorAll(".leaf-editor:not([hidden])")).filter(f=>f.dataset.item!==id);
+      readingShelf.update(saved.state);
+      for(const form of drafts){
+        const node=bookNode(form.dataset.item);
+        if(node){
+          node.querySelector(".leaf-editor").replaceWith(form);
+          node.querySelector(".edit-page").setAttribute("aria-expanded","true");
+        }
+      }
+      const node=bookNode(id);
+      const focus=node?.querySelector(undoable?".shelf-grip":".edit-page")||node?.querySelector(".shelf-grip");
+      focus?.focus({preventScroll:true});
+      if(node && undoable)node.scrollIntoView({block:"nearest"});
+      if(!id)document.getElementById("shelf-future")?.focus({preventScroll:true});
+      refreshMarks();
+      yearPath.refresh();
+      notify(message,undoable?()=>commit(id,()=>structuredClone(before.state),"Change undone",false,saved.revision):null);
+    }catch(error){
+      notify(error.message||"Unable to save. Reload and try again.");
+    }finally{
+      readingSaving=false;
+      shelf.removeAttribute("aria-busy");
+    }
+  }
+  function move(id,to,position,revision){
+    const state=snapshot().state;
+    const old=state.books[id]?.status||"unread";
+    if(to===old&&to!=="future")return;
+    if(to==="unread"&&state.holdings?.[id]?.status!=="owned"&&
+       !confirm("Only owned books stay on the Unread shelf. Mark this book unread and keep it in All records with its history?"))return;
+    const queue=getQueue(state).filter(key=>key!==id);
+    const index=position??queue.length;
+    if(to==="future"&&old==="future"&&getQueue(state).indexOf(id)===index)return;
+    const message=title(id)+" · "+labels[to]+(to==="future"?" #"+(index+1):"");
+    commit(id,next=>{
+      if(old!==to)coverBacks.changeStatus(next,id,to,undefined,to==="finished"?localDate():undefined);
+      if(to==="future"&&(position!==undefined||next.futureOrder||queue.length)){
+        queue.splice(index,0,id);
+        next.futureOrder=queue;
+      }
+      return next;
+    },message,true,revision);
+  }
+  function choose(node){
+    const id=node.dataset.shelfBook,{state,revision}=snapshot();
+    const status=state.books[id]?.status||"unread";
+    const queue=getQueue(state),current=queue.indexOf(id);
+    dialog?.remove();
+    const box=dialog=document.createElement("dialog");
+    box.className="move-book";
+    box.setAttribute("aria-labelledby","shelf-move-title");
+    box.innerHTML='<form><small>Move book</small><h2 id="shelf-move-title">'+s(title(id))+'</h2>'+
+      '<label>Section<select name="section">'+Object.entries(labels).map(([key,label])=>
+        '<option value="'+key+'"'+(key===status?" selected":"")+'>'+label+'</option>').join("")+'</select></label>'+
+      '<label>Reading position<input type="number" inputmode="numeric" name="position" min="1" max="'+(queue.length+(current<0?1:0))+'" value="'+(current<0?queue.length+1:current+1)+'" required></label>'+
+      '<p></p><div><button type="button">Cancel</button><button type="submit" class="button">Move book</button></div></form>';
+    const form=box.querySelector("form"),select=form.elements.section,pos=form.elements.position;
+    function preview(){
+      const future=select.value==="future";
+      pos.disabled=pos.parentElement.hidden=!future;
+      const others=queue.filter(x=>x!==id);
+      const index=Number(pos.value)-1;
+      box.querySelector("p").textContent=future&&pos.validity.valid?
+        (others[index]?"Before "+title(others[index]):"Last in your queue"):
+        select.value==="finished"?"Uses today’s date for a new finish.":
+        select.value==="reading"&&status==="finished"?"Starts a reread and keeps the previous finish.":
+        "Your notes and previous readings stay in your log.";
+    }
+    form.oninput=preview;
+    form.querySelector('button[type=button]').onclick=()=>box.close();
+    form.onsubmit=e=>{
+      e.preventDefault();
+      box.close();
+      move(id,select.value,pos.disabled?undefined:Number(pos.value)-1,revision);
+    };
+    box.onclose=()=>box.remove();
+    document.body.append(box);
+    preview();
+    box.showModal();
+    if(status==="future"){pos.focus();pos.select();}
+  }
+  function togglePage(node,open){
+    const btn=node.querySelector(".edit-page"),form=node.querySelector(".leaf-editor");
+    btn.setAttribute("aria-expanded",String(open));
+    form.hidden=!open;
+    form.reset();
+    form.querySelector("small").textContent="";
+    if(open){form.elements.page.focus();form.elements.page.select();}
+    else btn.focus();
+  }
+  document.addEventListener("click",e=>{
+    if(e.target.closest(".reset-order")){
+      if(confirm("Replace your custom order with the suggested reading order?"))
+        commit("",state=>{delete state.futureOrder;return state;},"Suggested order restored");
+      return;
+    }
+    const node=e.target.closest("[data-shelf-book]");
+    if(!node)return;
+    if(e.target.closest(".shelf-grip"))choose(node);
+    if(e.target.closest(".edit-page,[data-cancel-page]"))togglePage(node,!!e.target.closest(".edit-page"));
+  });
+  document.addEventListener("input",e=>{
+    const form=e.target.closest(".leaf-editor");
+    if(form)form.querySelector("small").textContent="";
+  });
+  document.addEventListener("submit",e=>{
+    const form=e.target;
+    if(!form.matches(".leaf-editor"))return;
+    e.preventDefault();
+    const id=form.dataset.item,fields=new FormData(form);
+    const page=Number(fields.get("page")),total=Number(fields.get("total"));
+    if(page>total){
+      form.querySelector("small").textContent="Page must be between 0 and "+total+".";
+      form.elements.page.focus();
+      return;
+    }
+    commit(id,state=>{
+      const record=state.books[id],[key,read]=deskReading(record);
+      fields.set("goal",read.progress?.goal||"");
+      const item=key?read:{start:localDate(),finish:"",completed:false,rating:null};
+      Object.assign(item,readPlan(fields,id,item.start));
+      record.reads[key||newId()]=item;
+      return state;
+    },"Page "+page+" of "+total+" saved",false);
+  });
+  // Pointer capture keeps long drags active across gaps and while the page scrolls.
+  function begin(){
+    const d=drag;
+    d.handle.setPointerCapture(d.pointer);
+    d.node.classList.add("shelf-moving");
+    d.tray=document.createElement("div");
+    d.tray.className="drop-tray";
+    d.tray.innerHTML=Object.entries(labels).map(([key,label])=>'<div data-drop="'+key+'">'+icon(key)+
+      '<span>'+(key==="reading"?"Reading":key==="stopped"?"Set aside":label)+'</span></div>').join("");
+    d.ghost=document.createElement("div");
+    d.ghost.className="drag-jacket";
+    const image=d.node.querySelector(".shelf-art img");
+    if(image){
+      const cover=new Image();
+      cover.src=image.src;
+      cover.alt="";
+      d.ghost.append(cover);
+    }
+    const caption=document.createElement("span");
+    caption.textContent=title(d.id);
+    d.ghost.append(caption);
+    document.body.append(d.tray,d.ghost);
+    document.body.classList.add("shelf-dragging");
+    d.queue=getQueue(snapshot().state);
+    d.ranks=new Map(d.queue.map((key,i)=>[key,i]));
+    frame=requestAnimationFrame(track);
+  }
+  function locate(){
+    const d=drag;
+    const target=document.elementFromPoint(d.x,d.y);
+    const zone=target?.closest("[data-drop],[data-shelf-jump],[data-shelf-group]");
+    const section=zone?.dataset.shelfGroup;
+    const to=section||zone?.dataset.drop||zone?.dataset.shelfJump;
+    if(d.zone!==zone){
+      d.zone?.classList.remove("drop-active");
+      zone?.classList.add("drop-active");
+      d.zone=zone;
+    }
+    let marker,side;
+    d.to=to;
+    d.position=undefined;
+    if(section==="future"){
+      const row=zone.querySelector(".shelf-run");
+      // A drop in a gap belongs to the nearest jacket, even on a wrapped row.
+      let best=Infinity;
+      for(const node of row.children){
+        const r=node.getBoundingClientRect();
+        const distance=Math.hypot(Math.max(0,r.left-d.x,d.x-r.right),Math.max(0,r.top-d.y,d.y-r.bottom));
+        if(distance<best){
+          marker=node;
+          best=distance;
+          const fraction=(d.x-r.left)/r.width;
+          const source=d.ranks.get(d.id);
+          // Dropping directly on a cover takes its slot in either direction.
+          const ahead=source!==undefined&&source<d.ranks.get(node.dataset.shelfBook);
+          side=fraction<(ahead ? .4 : .6)?"insert-before":"insert-after";
+        }
+      }
+      if(marker===d.node){d.to=null;marker=null;}
+      else if(marker){
+        const rest=d.queue.filter(id=>id!==d.id);
+        d.position=rest.indexOf(marker.dataset.shelfBook)+(side==="insert-after"?1:0);
+      }
+    }
+    if(marker!==d.marker||side!==d.side){
+      d.marker?.classList.remove("insert-before","insert-after");
+      marker?.classList.add(side);
+      d.marker=marker;
+      d.side=side;
+    }
+    d.ghost.lastChild.textContent=to==="future"&&d.position!==undefined?"To read · #"+(d.position+1):title(d.id);
+  }
+  function track(){
+    const d=drag;
+    if(!d?.node.isConnected){cancel();return;}
+    d.ghost.style.transform="translate("+Math.max(0,Math.min(innerWidth-105,d.x-50))+"px,"+(d.y>175?d.y-155:d.y+18)+"px) rotate(-5deg)";
+    const edge=d.tray.getBoundingClientRect();
+    const delta=d.y<63?-Math.ceil((63-d.y)/3):d.y>innerHeight-65?Math.ceil((d.y-innerHeight+65)/3):0;
+    if(delta&&!(d.y>=edge.top&&d.y<=edge.bottom&&d.x>=edge.left&&d.x<=edge.right))window.scrollBy({top:delta,behavior:"instant"});
+    if(d.lastX!==d.x||d.lastY!==d.y||d.scroll!==scrollY){
+      locate();
+      d.lastX=d.x;d.lastY=d.y;d.scroll=scrollY;
+    }
+    frame=requestAnimationFrame(track);
+  }
+  function cancel(){
+    const d=drag;
+    drag=null;
+    if(!d?.tray)return;
+    cancelAnimationFrame(frame);
+    d.tray.remove();d.ghost.remove();
+    d.node.classList.remove("shelf-moving");
+    d.zone?.classList.remove("drop-active");
+    d.marker?.classList.remove("insert-before","insert-after");
+    document.body.classList.remove("shelf-dragging");
+    if(d.handle.hasPointerCapture(d.pointer))d.handle.releasePointerCapture(d.pointer);
+  }
+  document.addEventListener("dragstart",e=>{if(e.target.closest(".unified-shelf .shelf-art"))e.preventDefault();});
+  document.addEventListener("pointerdown",e=>{
+    if(drag||!e.isPrimary||e.button!==0||readingSaving)return;
+    const handle=e.target.closest(".shelf-grip")||(e.pointerType==="mouse"&&e.target.closest(".shelf-art a"));
+    if(!handle)return;
+    const node=handle.closest("[data-shelf-book]");
+    if(!node)return;
+    drag={node,handle,id:node.dataset.shelfBook,pointer:e.pointerId,x:e.clientX,y:e.clientY,revision:snapshot().revision};
+  });
+  document.addEventListener("pointermove",e=>{
+    const d=drag;
+    if(!d||e.pointerId!==d.pointer)return;
+    if(!d.tray){
+      if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<6)return;
+      if(!d.node.isConnected||!e.buttons){cancel();return;}
+      begin();
+    }
+    d.x=e.clientX;d.y=e.clientY;
+  });
+  document.addEventListener("pointerup",e=>{
+    const d=drag;
+    if(!d||e.pointerId!==d.pointer)return;
+    if(!d.tray){cancel();return;}
+    d.x=e.clientX;d.y=e.clientY;
+    locate();cancel();
+    // Suppress the synthetic cover navigation after a drop, including a no-op.
+    const block=ev=>{
+      if(ev.detail&&ev.target.closest("[data-shelf-book]")===d.node){ev.preventDefault();ev.stopImmediatePropagation();}
+    };
+    window.addEventListener("click",block,true);
+    setTimeout(()=>window.removeEventListener("click",block,true),350);
+    if(d.to)move(d.id,d.to,d.position,d.revision);
+  });
+  document.addEventListener("pointercancel",e=>{if(e.pointerId===drag?.pointer)cancel();});
+  document.addEventListener("lostpointercapture",e=>{if(e.pointerId===drag?.pointer)cancel();});
+  document.addEventListener("keydown",e=>{
+    if(e.key!=="Escape")return;
+    if(drag){cancel();return;}
+    if(e.target.closest(".leaf-editor"))togglePage(e.target.closest("[data-shelf-book]"),false);
+  });
+  window.addEventListener("blur",cancel);
+  window.addEventListener("hashchange",()=>{cancel();dialog?.close();toast?.remove();});
 })();
 
 /* Private editions and their guide links are projected only in this reader. */
@@ -1464,6 +1792,10 @@ const readingArchive=(()=>{
         p.ids.forEach((id,i)=>lines.push((i+1)+". "+link(id)));
       }
     }
+    if(tracker.futureOrder?.length){
+      lines.push("","## Future reading order","");
+      tracker.futureOrder.forEach((id,i)=>lines.push((i+1)+". "+link(id)));
+    }
     lines.push("",ending,"");
     return lines.join("\n");
   }
@@ -1623,6 +1955,16 @@ const readingArchive=(()=>{
         }
       }
     }
+    if(peek()==="## Future reading order"){
+      take();
+      const ids=tracker.futureOrder=[];
+      while(/^\d+\. /.test(peek())){
+        const prefix=(ids.length+1)+". ";
+        require(peek().startsWith(prefix));
+        ids.push(linked(take().slice(prefix.length)));
+      }
+      require(ids.length);
+    }
     require(take()===ending&&peek()==="");
     checkDocument("tracker",tracker);
     checkDocument("club",club);
@@ -1686,6 +2028,10 @@ const readingArchive=(()=>{
     for(const list of [...Object.values(source.plans||{}),...Object.values(incoming.lists)])
       list.ids=list.ids.map(id=>remap.get(id)||id);
     mergeEntries(current.tracker,incoming.tracker);
+    if(source.futureOrder){
+      tracker.futureOrder=[...(tracker.futureOrder||[]),...source.futureOrder.map(id=>remap.get(id)||id)];
+    }
+    reconcileQueue(tracker);
     mergeEntries(current.club,incoming.club);
     for(const [year,path] of Object.entries(incoming.tracker.plans||{})){
       const prior=(current.tracker.plans??={})[year];
@@ -2733,6 +3079,7 @@ const coverBacks=(()=>{
         }else if(!list.ids.includes(id))list.ids.push(id);
         updates.lists=lists;
       }
+      reconcileQueue(state);
       if(JSON.stringify(state)!==JSON.stringify(current.state))updates.tracker=tracker;
       const keys=Object.keys(updates);
       for(const k of keys)checkDocument(k,updates[k].state);
@@ -2792,5 +3139,5 @@ const coverBacks=(()=>{
       if(active==="lists"&&!location.hash.split("/")[2])main.innerHTML=listDirectory();
     }
   }
-  return {start};
+  return {start,changeStatus};
 })();

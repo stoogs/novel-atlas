@@ -88,4 +88,4 @@ The reader explicitly requests each draft. The operator and external provider ca
 
 ## Reading shelf
 
-Tracker opens one shelf for the signed-in reader. Progress, finished books, the reading queue and unread holdings use the existing records. Use the counts to jump between sections and the footer of any tracker view to export or import a private Markdown backup.
+Tracker opens one shelf for the signed-in reader. Progress, finished books, the reading queue and unread holdings use the existing records. Use the counts to jump between sections and the footer of any tracker view to export or import a private Markdown backup. Drag covers or use Move to choose a section or queue position. Tap the page on an open book to save progress. The custom reading order and page edits travel with the same account. Reload on another device before editing.

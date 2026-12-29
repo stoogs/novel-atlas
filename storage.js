@@ -92,7 +92,7 @@ function checkDocument(scope, state) {
   }
   const known = scope==="club" ? clubKeys() : new Set(data.works.filter(w=>!w.personal).map(w=>w.id));
   check(object(state));
-  fields(state,["schema","books","future",...(scope==="tracker"?["holdings","plans","personal"].filter(k=>Object.hasOwn(state,k)):[])]);
+  fields(state,["schema","books","future",...(scope==="tracker"?["holdings","plans","personal","futureOrder"].filter(k=>Object.hasOwn(state,k)):[])]);
   check(state.schema===1 && object(state.books));
   if(Object.hasOwn(state,"personal")){
     check(object(state.future)&&!Object.keys(state.future).length);
@@ -107,6 +107,11 @@ function checkDocument(scope, state) {
         check(Number.isInteger(item[k])&&item[k]>=min&&item[k]<=max);
       known.add(id);
     });
+  }
+  if(Object.hasOwn(state,"futureOrder")){
+    const ids=state.futureOrder;
+    check(Array.isArray(ids)&&new Set(ids).size===ids.length&&
+      ids.every(id=>known.has(id)&&state.books[id]?.status==="future"));
   }
   if(Object.hasOwn(state,"plans")){
     check(object(state.plans));
