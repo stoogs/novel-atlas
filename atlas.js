@@ -83,7 +83,7 @@ const allAuthors = [...data.authors].sort((a,b) => a.name.localeCompare(b.name,"
 function byAuthor(entries) {
   const groups = new Map();
   for (const {work} of entries) {
-    const id = work.personal ? "private:"+work.author : work.authorId || "";
+    const id = work.personal && !work.authorId ? "private:"+work.author : work.authorId || "";
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(work);
   }
@@ -203,7 +203,7 @@ function drawNovels(){
   try { last=JSON.parse(localStorage.getItem(discoveryKey)||"null") || last; } catch {}
   const previous=new Set(Array.isArray(last) ? last.slice(0,12) : []);
   const pool=guideIds.filter(id=>!previous.has(id) && /\bnovel\b/i.test(guide(id).form) &&
-    /^novel( candidate)?$/i.test(works.get(id).kind));
+    (works.get(id).personal||/^novel( candidate)?$/i.test(works.get(id).kind)));
   picks=[];
   while(picks.length<12 && pool.length) {
     const id=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
@@ -467,7 +467,7 @@ function bookRoom(id){
   const readerStart='<section class="reader" tabindex="0" aria-labelledby="book-title">';
   if(w.personal)return '<article class="book personal-book'+(paperMode?' paper':'')+'">'+panel+
     '<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
-    metadataLinks+personalBooks.details(w)+log+'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+'</aside>'+footer()+'</section></article>';
+    metadataLinks+personalBooks.details(w)+personalGuides.controls(w)+log+personalGuides.essay(w)+'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+'</aside>'+footer()+'</section></article>';
   if(!g) return '<article class="book'+(paperMode?' paper':'')+'">'+panel+'<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
     (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
@@ -563,7 +563,7 @@ function render(initial=false){
   if(route==="book" && works.has(id)){
     main.innerHTML=bookRoom(id);
     pageName=title(id);
-    if(guide(id)) resume=id;
+    if(guide(id)&&!works.get(id).personal) resume=id;
   }else if(route==="five" && works.has(id) && guide(id)){
     main.innerHTML=fivePage(id,section);
     pageName="More like "+title(id);

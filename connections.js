@@ -2,7 +2,7 @@
 
 const listsUrl = key => "#/lists/"+key;
 const influenceUrl = id => "#/influences/"+id;
-const byline = w => w.personal ? s(w.author||"Personal book") : w.authorId ? href(person(w.authorId),w.author,"author-link") : "Collective work";
+const byline = w => w.personal && !w.authorId ? s(w.author||"Personal book") : w.authorId ? href(person(w.authorId),w.author,"author-link") : "Collective work";
 const linksBar = () => '<div class="discovery-nav">'+href("#/lists","All lists","text-link")+
   href("#/influences","Influence tree","text-link")+href("#/library","Library","text-link")+'</div>';
 function tagsFor(w){
