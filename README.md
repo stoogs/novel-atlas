@@ -75,3 +75,7 @@ Update from this branch after backing up with `git pull --ff-only` and `sh launc
 ## How the build works
 
 The public site assets at the repository root are the same catalogue used on Pages. `accounts/assemble.py` creates the authenticated reader inside the container. Only Caddy publishes ports. The Django app accepts proxy headers solely behind that proxy. Do not expose port 8000, enable debug mode or serve the project folder directly. The `server` workflow uses temporary data for an HTTPS and restart smoke test. To run the browser checks separately, assemble into a clean folder and run `accounts/test_reader.py` with that folder and a Python executable from an environment containing the pinned packages. The test runner needs Playwright and Chromium.
+
+### Personal books
+
+Use **My shelf → Add book** or Future reading. Type details offline or select **Find book** to send just the ISBN or title and author to [Open Library](https://openlibrary.org/dev/docs/api/search). Selecting a match can request its cover from Open Library and the Internet Archive. Check the page count of your edition and choose difficulty before saving. Local image uploads and the selected cover are saved as compact JPEGs within the reader's encrypted tracker. Markdown exports contain the images and private journal in clear text. Keep them private. Stored books do not need an external lookup on reload. The application requires no new server keys or database migration.

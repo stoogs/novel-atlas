@@ -5,7 +5,15 @@ const readingStatus = {
   finished: "Finished", paused: "Paused", stopped: "Stopped",
 };
 const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records", year:"Year path", memory:"Literary memory"};
-const readingSnapshots = new Map();
+const readingSnapshots = new class extends Map {
+  set(scope,result){
+    if(scope==="tracker"){
+      checkDocument(scope,result.state);
+      personalBooks.install(result.state);
+    }
+    return super.set(scope,result);
+  }
+}();
 const readingLoads = new Map();
 const trackerScope = body => body.dataset.trackerScope || "tracker";
 let readingSaving = false;
@@ -279,7 +287,7 @@ function catalogueRows(state, tab) {
 function readingOrder(item) {
   const profile = data.readings[item.id];
   const length = readingLength(item.id);
-  return profile && length ? [profile.difficulty, profile.effort, length.maxHours, -profile.depth] : [Infinity];
+  return profile && length && !length.assumed ? [profile.difficulty, profile.effort, length.maxHours, -(profile.depth||0)] : [Infinity];
 }
 
 function compareFuture(a,b) {
@@ -308,11 +316,11 @@ function trackerRows(state, tab) {
       last?.rating ? last.rating.toFixed(1)+" / 5" : ""].filter(Boolean);
     const name = item.record ? href(book(item.id),item.title) : s(item.title);
     const profile = data.readings[item.id], length = readingLength(item.id);
-    const basis = !future ? "" : profile && length
+    const basis = !future ? "" : profile && length && !length.assumed
       ? meta([scoreLabel("difficulty",profile.difficulty),scoreLabel("effort",profile.effort),
-              durationText(length),scoreLabel("depth",profile.depth)].join(" · "))
+              durationText(length),scoreLabel("depth",profile.depth)].filter(Boolean).join(" · "))
       : meta("Reading estimate open");
-    const number = future && profile && length ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
+    const number = future && profile && length && !length.assumed ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
     const jacket = data.covers[item.id];
     const thumbnail = jacket ? '<a href="'+book(item.id)+'" tabindex="-1" aria-hidden="true"><img data-jacket="'+s(item.id)+'" class="record-art" src="'+jacket.asset+'" alt=""></a>' : '';
     return '<li>'+thumbnail+'<div class="record-copy"><h3>'+number+name+'</h3><div class="metadata">'+(item.record ? byline(works.get(item.id)) : s(item.author))+
@@ -359,9 +367,8 @@ function futureForms(tab) {
   return '<div class="future-forms" id="add-title"><form data-reading-action="'+action+'"><h3>From your library</h3>'+
     '<label>Catalogue book<select name="work" required><option value="">Choose a book</option>'+choices+
     '</select></label><button class="button" type="submit">'+label+'</button></form>'+
-    '<form data-reading-action="'+(future ? "manual" : action)+'"><h3>Add another title</h3>'+
-    '<label>Title<input name="title" maxlength="300" required></label>'+
-    '<label><span>Author <span class="small">(optional)</span></span><input name="author" maxlength="200"></label>'+
+    '<form class="edition-form" data-reading-action="'+(future ? "manual" : action)+'"><h3>Add another title</h3>'+
+    personalBooks.fields()+
     '<button class="button" type="submit">Add title</button></form></div>';
 }
 
@@ -425,14 +432,6 @@ function mergeBackup(state, backup, known = works) {
   }
 }
 
-function manualTitle(state, fields) {
-  const title = fields.get("title").trim(), author = fields.get("author").trim();
-  if (!title) throw new Error("Enter a title.");
-  const same = Object.entries({...state.holdings,...state.future}).find(([,entry])=>
-    entry.title && entry.title.toLowerCase()===title.toLowerCase() && entry.author.toLowerCase()===author.toLowerCase());
-  return same ? [same[0], {title:same[1].title, author:same[1].author}] : [newId(), {title,author}];
-}
-
 async function applyReadingAction(state, form, submitter) {
   const action = form.dataset.readingAction;
   const fields = new FormData(form);
@@ -442,11 +441,11 @@ async function applyReadingAction(state, form, submitter) {
   const record = work && action!=="hold" ? (state.books[work] ??= emptyBook()) : null;
   switch (action) {
     case "add-holding": {
-      const [key,detail] = fields.has("work") ? [fields.get("work"),{}] : manualTitle(state,fields);
+      const key = fields.has("work") ? fields.get("work") : personalBooks.save(state,form,fields);
       const status = form.closest("[data-tracker-tab]").dataset.trackerTab==="shopping" ? "buy" : "owned";
       if (state.holdings?.[key]?.status==="owned" && status==="buy")
         throw new Error("You already own this book. It’s on My shelf.");
-      (state.holdings ??= {})[key] = {...detail,status};
+      (state.holdings ??= {})[key] = {status};
       break;
     }
     case "hold": {
@@ -493,9 +492,12 @@ async function applyReadingAction(state, form, submitter) {
       (state.books[chosen] ??= emptyBook()).status = "future";
       break;
     }
+    case "edition": personalBooks.save(state,form,fields,id);break;
     case "manual": {
-      const [key,item] = manualTitle(state,fields);
-      state.future[key] = item;
+      const key = personalBooks.save(state,form,fields);
+      const entry=state.books[key]??=emptyBook();
+      if(!["unread","future"].includes(entry.status))throw new Error("Already in your reading log. Use its status control to change it.");
+      entry.status="future";
       break;
     }
     case "remove-future":
@@ -532,6 +534,15 @@ document.addEventListener("submit", async event => {
     readingSnapshots.set(scope,saved);
     yearPath.refresh();
     refreshMarks();
+    if(form.dataset.readingAction==="edition"){
+      const log=document.querySelector("#book-log");
+      // Keep any unsaved journal draft and the existing toggle listener.
+      if(log&&location.hash===book(form.dataset.item)){
+        render();
+        document.querySelector("#book-log").replaceWith(log);
+      }
+      return;
+    }
     if(body.dataset.quickId){
       showQuickSave(body.dataset.quickId,saved.state);
       return;
@@ -671,6 +682,253 @@ function clubPage(year, identifier) {
     '<nav class="adjacent" aria-label="Suggested reading order">'+adjacent+'</nav></div></div>'+footer()+'</section>';
 }
 
+/* Private works are indexed at runtime, never added to the editorial graph. */
+const personalBooks=(()=>{
+  const defaults={pages:0,published:0,isbn:"",difficulty:2,cover:""};
+  const installed=new Map();
+  function upgrade(state){
+    // Use original keys so a book held and queued becomes a single record.
+    for(const [id,item] of Object.entries({...state.holdings,...state.future})){
+      if(!item.title)continue;
+      (state.personal??={})[id]={...defaults,title:item.title,author:item.author};
+      if(state.holdings?.[id])state.holdings[id]={status:state.holdings[id].status};
+      if(state.future[id]){
+        state.books[id]??={...emptyBook(),status:"future"};
+        delete state.future[id];
+      }
+    }
+    return state;
+  }
+  function jacket(item){
+    const c=document.createElement("canvas"),ctx=c.getContext("2d");
+    c.width=360;c.height=540;
+    const gradient=ctx.createLinearGradient(0,0,320,500);
+    gradient.addColorStop(0,colour(item.title));gradient.addColorStop(1,"#070b26");
+    ctx.fillStyle=gradient;ctx.fillRect(0,0,360,540);
+    for(let i=0;i<16;i++){
+      ctx.strokeStyle="rgba(90,255,225,.55)";ctx.beginPath();
+      ctx.ellipse(245,400,165,44,i*.17,0,Math.PI*2);ctx.stroke();
+    }
+    ctx.fillStyle="#a5ffde";ctx.font="bold 14px sans-serif";
+    ctx.fillText("N O V E L   /   A T L A S",26,46);
+    ctx.fillStyle="#fff";ctx.font="38px Georgia, serif";
+    let line="",y=118;
+    for(const word of item.title.split(/\s+/)){
+      if(line&&ctx.measureText(line+" "+word).width>306){
+        ctx.fillText(line,26,y,306);line="";y+=43;
+        if(y>290){line="…";break;}
+      }
+      line+=(line?" ":"")+word;
+    }
+    ctx.fillText(line,26,y,306);
+    ctx.fillStyle="#a5ffde";ctx.font="20px sans-serif";ctx.fillText(item.author,26,y+40,306);
+    return c.toDataURL("image/jpeg",.85);
+  }
+  function install(state){
+    upgrade(state);
+    const entries=Object.entries(state.personal||{});
+    if(entries.length===installed.size&&entries.every(([id,v])=>installed.get(id)===JSON.stringify(v)))return;
+    const oldLists=new Map();
+    for(const id of installed.keys()){
+      oldLists.set(id,works.get(id).lists);
+      works.delete(id);delete data.covers[id];delete data.readings[id];delete data.readingLengths[id];
+    }
+    installed.clear();
+    data.works=data.works.filter(w=>!w.personal);
+    for(let i=alphabetic.length-1;i>=0;i--)if(alphabetic[i].work.personal)alphabetic.splice(i,1);
+    for(const [id,item] of entries){
+      const {title,author,published,isbn,difficulty}=item;
+      const work={id,title,author,raw:title,kind:"Personal book",personal:true,authorId:null,
+        publication:published?{year:published}:null,aliases:isbn?[isbn]:[],genres:[],lenses:[],places:[],regions:[],lists:oldLists.get(id)||[]};
+      works.set(id,work);data.works.push(work);installed.set(id,JSON.stringify(item));
+      alphabetic.push({work,text:normal([title,author,isbn,work.kind].join(" "))});
+      const pages=item.pages||300,[slow,fast]=[[24,30],[18,23],[13,18]][difficulty-1];
+      data.readings[id]={difficulty,effort:pages<225?1:pages>475?3:2};
+      data.readingLengths[id]={pages,assumed:!item.pages,roundedPages:Math.max(50,Math.round(pages/50)*50),
+        minHours:Math.ceil(pages/fast),maxHours:Math.ceil(pages/slow),minPace:slow,maxPace:fast};
+      data.covers[id]={asset:item.cover||jacket(item),credit:item.cover?"Personal edition":"Atlas · Personal edition"};
+    }
+    alphabetic.sort((a,b)=>a.work.title.localeCompare(b.work.title,"en",{sensitivity:"base",numeric:true}));
+  }
+  const key=item=>JSON.stringify([item.title.trim().toLowerCase(),item.author.trim().toLowerCase()]);
+  const same=(a,b)=>a.isbn&&b.isbn?a.isbn===b.isbn:key(a)===key(b);
+  function fields(item=defaults){
+    return '<label>Title<input name="title" maxlength="300" required value="'+s(item.title||"")+'"></label>'+
+      '<label>Author<input name="author" maxlength="200" value="'+s(item.author||"")+'"></label>'+
+      '<label>ISBN<input name="isbn" maxlength="24" placeholder="10 or 13 digits" value="'+s(item.isbn)+'"></label>'+
+      '<div class="lookup-actions"><button type="button" class="button outline" data-lookup>Find book</button>'+
+      '<small>Search Open Library by ISBN or by title and author. Only the search and selected cover are requested.</small></div>'+
+      '<div class="lookup-status" aria-live="polite"></div><div class="lookup-results"></div>'+
+      '<div class="edition-grid">'+
+      '<label>First published<input type="number" name="published" min="1" max="9999" value="'+(item.published||"")+'"></label>'+
+      '<label>Pages<input type="number" name="pages" min="1" max="999999" placeholder="300 assumed" value="'+(item.pages||"")+'"></label>'+
+      '<label>Difficulty<select name="difficulty">'+bands.difficulty.map((name,i)=>'<option value="'+(i+1)+'"'+(item.difficulty===i+1?' selected':'')+'>'+name+'</option>').join("")+'</select></label></div>'+
+      '<div class="cover-choice"><img alt="Selected cover" '+(item.cover?'src="'+s(item.cover)+'"':'hidden')+'>'+
+      '<label>Cover image <input type="file" name="jacket" accept="image/jpeg,image/png,image/webp"></label>'+
+      '<button class="text-link" type="button" data-clear-art '+(item.cover?'':'hidden')+'>Remove cover</button></div>'+
+      '<small class="cover-hint" aria-live="polite">Use a JPG, PNG or WebP up to 8 MB, or keep an Atlas jacket.</small>';
+  }
+  function details(w){
+    const item=readingSnapshots.get("tracker").state.personal[w.id],len=readingLength(w.id);
+    return '<div class="edition-summary">'+eyebrow("My edition")+'<strong>'+len.pages+(item.pages?' pages':' pages assumed')+
+      ' · '+durationText(len)+' to read</strong>'+meta([scoreLabel("difficulty",item.difficulty),item.published||"",item.isbn?"ISBN "+item.isbn:""].filter(Boolean).join(" · "))+
+      '<details class="tracker-card"><summary>Edit book &amp; edition</summary><div class="tracker-body">'+trackerNotice()+
+      '<form class="edition-form" data-reading-action="edition" data-item="'+w.id+'">'+fields(item)+
+      '<button class="button" type="submit">Save edition</button></form></div></details></div>';
+  }
+  function save(state,form,fields,id){
+    const title=fields.get("title").trim(),author=fields.get("author").trim();
+    if(!title)throw new Error("Enter a title.");
+    const isbn=fields.get("isbn").toUpperCase().replace(/[\s-]/g,"");
+    if(isbn&&!validISBN(isbn))throw new Error("Check the ISBN or leave it blank.");
+    const item={title,author,isbn,difficulty:+fields.get("difficulty"),pages:+fields.get("pages"),
+      published:+fields.get("published"),cover:form.querySelector(".cover-choice img").getAttribute("src")||""};
+    const existing=Object.entries(state.personal||{}).find(([other,v])=>other!==id&&same(v,item));
+    if(existing){
+      if(id)throw new Error("That book is already in your library. Check its ISBN.");
+      const prior=existing[1];
+      for(const k of ["isbn","pages","published","cover"])prior[k] ||= item[k];
+      return existing[0];
+    }
+    const target=id||newId();
+    (state.personal??={})[target]=item;
+    return target;
+  }
+  function validISBN(code){
+    if(!/^(?:\d{9}[\dX]|97[89]\d{10})$/.test(code))return false;
+    const sum=Array.from(code,(c,i)=>(c==="X"?10:Number(c))*(code.length===10?10-i:i%2?3:1)).reduce((a,b)=>a+b);
+    return sum%(code.length===10?11:10)===0;
+  }
+  let nextRequest=0;
+  async function request(url){
+    const delay=Math.max(0,nextRequest-Date.now());
+    nextRequest=Date.now()+delay+1050;
+    if(delay)await new Promise(r=>setTimeout(r,delay));
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);
+    try{
+      const response=await fetch(url,{credentials:"omit",referrerPolicy:"no-referrer",signal:controller.signal});
+      if(!response.ok)throw new Error("Lookup unavailable");
+      return await (url.startsWith("https://covers.")?response.blob():response.json());
+    }finally{clearTimeout(timer);}
+  }
+  const clean=x=>typeof x==="string"?x.trim():"";
+  const positive=(x,max=999999)=>Number.isInteger(x)&&x>0&&x<=max?x:0;
+  async function search(isbn,title,author){
+    const params=new URLSearchParams(isbn?{isbn}:author?{title,author}:{title});
+    params.set("fields","key,title,author_name,first_publish_year,number_of_pages_median,cover_i");
+    params.set("limit","5");
+    const result=await request("https://openlibrary.org/search.json?"+params);
+    const matches=result.docs.slice(0,5).map(doc=>({
+      title:clean(doc.title).slice(0,300),author:Array.isArray(doc.author_name)?doc.author_name.map(clean).filter(Boolean).join(", ").slice(0,200):"",
+      published:positive(doc.first_publish_year,9999),pages:positive(doc.number_of_pages_median),
+      cover:positive(doc.cover_i,999999999),isbn
+    })).filter(m=>m.title);
+    if(isbn){
+      // A work's representative cover and median pagination can differ by edition.
+      const edition=await request("https://openlibrary.org/isbn/"+isbn+".json").catch(()=>null);
+      if(edition&&clean(edition.title)){
+        const item=matches[0]||{isbn,author:"",published:0};
+        item.title=clean(edition.title).slice(0,300);
+        if(positive(edition.number_of_pages)){item.pages=edition.number_of_pages;item.exact=true;}
+        item.cover=positive(edition.covers?.[0],999999999);
+        return [item];
+      }
+    }
+    return matches;
+  }
+  function showArt(form,src){
+    const img=form.querySelector(".cover-choice img");
+    if(src)img.src=src;else img.removeAttribute("src");
+    img.hidden=form.querySelector("[data-clear-art]").hidden=!src;
+    form.elements.jacket.value="";
+  }
+  async function thumbnail(blob){
+    if(blob.size>8*1024*1024||!["image/jpeg","image/png","image/webp"].includes(blob.type))throw new Error();
+    const bitmap=await createImageBitmap(blob);
+    try{
+      if(bitmap.width<2||bitmap.height<2)throw new Error();
+      const c=document.createElement("canvas"),ctx=c.getContext("2d");
+      const scale=Math.min(1,300/bitmap.width,440/bitmap.height);
+      c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale));
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(bitmap,0,0,c.width,c.height);
+      for(const q of [.81,.67,.5,.32]){
+        const src=c.toDataURL("image/jpeg",q);
+        if(src.length<=48000&&src.startsWith("data:image/jpeg;base64,"))return src;
+      }
+      throw new Error();
+    }finally{bitmap.close();}
+  }
+  function busy(form,pending){
+    form.setAttribute("aria-busy",String(pending));
+    for(const control of form.querySelectorAll("input,button,select"))control.disabled=pending;
+  }
+  async function choose(form,match){
+    busy(form,true);
+    const fields=form.elements,hint=form.querySelector(".cover-hint");
+    form.querySelector(".lookup-results").replaceChildren();
+    for(const name of ["title","author","isbn","published","pages"])
+      fields[name].value=match[name]||(name==="author"?fields[name].value:"");
+    form.querySelector(".lookup-status").textContent="Check the details before saving. "+
+      (match.exact?"Pages from this edition.":match.pages?"Pages are an estimate across editions.":"Check the page count of your copy.");
+    try{
+      if(!match.cover&&!match.isbn)return;
+      hint.textContent="Loading cover…";
+      const code=match.cover?"id/"+match.cover:"isbn/"+match.isbn;
+      const blob=await request("https://covers.openlibrary.org/b/"+code+"-M.jpg?default=false");
+      showArt(form,await thumbnail(blob));
+      hint.textContent="Cover from Open Library · check that it matches your copy.";
+    }catch{hint.textContent="No cover available. Keep the current jacket or choose an image.";}
+    finally{busy(form,false);}
+  }
+  document.addEventListener("change",async e=>{
+    if(!e.target.matches(".edition-form [name=jacket]"))return;
+    const file=e.target.files[0],form=e.target.form,hint=form.querySelector(".cover-hint");
+    if(!file)return;
+    busy(form,true);
+    try{
+      showArt(form,await thumbnail(file));
+      hint.textContent="Cover ready. Save to keep it with this book.";
+    }catch{e.target.value="";hint.textContent="Choose a valid JPG, PNG or WebP under 8 MB. Cover unchanged.";}
+    finally{busy(form,false);}
+  });
+  document.addEventListener("click",async e=>{
+    const button=e.target.closest("[data-lookup],[data-clear-art]");
+    if(!button)return;
+    const form=button.form,fields=form.elements;
+    if(button.hasAttribute("data-clear-art")){
+      showArt(form,"");form.querySelector(".cover-hint").textContent="An Atlas jacket will be used.";return;
+    }
+    const status=form.querySelector(".lookup-status"),results=form.querySelector(".lookup-results");
+    const isbn=fields.isbn.value.replace(/[\s-]/g,"").toUpperCase(),title=fields.title.value.trim(),author=fields.author.value.trim();
+    results.replaceChildren();
+    if(isbn&&!validISBN(isbn)){status.textContent="Check the ISBN or clear it to search by title.";return;}
+    if(!isbn&&!title){status.textContent="Enter an ISBN or a title to search.";return;}
+    status.textContent="Checking Open Library…";
+    busy(form,true);
+    try{
+      const matches=await search(isbn,title,author);
+      if(!form.isConnected)return;
+      status.textContent=matches.length?"Choose a match to fill in the details.":"No match. Try a shorter title or add the details yourself.";
+      for(const match of matches){
+        const option=document.createElement("button");
+        option.type="button";
+        option.textContent=[match.title,match.author,match.published,match.pages?match.pages+" pp"+(match.exact?"":" est."):""].filter(Boolean).join(" · ");
+        option.addEventListener("click",()=>choose(form,match));
+        results.append(option);
+      }
+    }catch{status.textContent="Open Library couldn’t be reached. Try again later or fill in the details yourself.";}
+    finally{busy(form,false);}
+  });
+  document.addEventListener("input",e=>{
+    if(e.target.matches(".edition-form :is([name=title],[name=author],[name=isbn])")){
+      e.target.form.querySelector(".lookup-results").replaceChildren();
+      e.target.form.querySelector(".lookup-status").textContent="";
+    }
+  });
+  return {install,upgrade,fields,details,save,same};
+})();
+
 /* A journal a reader can open without Atlas. Only visible Markdown carries data.
    Guide links disambiguate editions. Personal IDs are never printed. */
 const readingArchive=(()=>{
@@ -684,16 +942,19 @@ const readingArchive=(()=>{
     .replaceAll("\r","&#13;").replaceAll("\n","&#10;").replace(/([\\*_[\]~\x60])/g,"\\$1");
   const plain=x=>x.replace(/\\([\\*_[\]~\x60])/g,"$1").replaceAll("&#10;","\n").replaceAll("&#13;","\r")
     .replaceAll("&lt;","<").replaceAll("&gt;",">").replaceAll("&amp;","&");
-  const link=(id,item=works.get(id))=>"["+text(item.title)+"]("+bookRoot+(item.year?"club/"+item.year+"/":"book/")+id+")";
+  const guideLink=(id,item=works.get(id))=>"["+text(item.title)+"]("+bookRoot+(item.year?"club/"+item.year+"/":"book/")+id+")";
   const field=(label,value)=>"- **"+label+"** "+text(value);
   const yes=flag=>flag?"Yes":"No";
   const valueOf=(labels,value)=>Object.keys(labels).find(key=>labels[key]===value);
   const noteText=line=>line.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll("![","&#33;[").replaceAll("\r","&#13;");
   const notePlain=line=>line.replaceAll("&#13;","\r").replaceAll("&#33;[","![").replaceAll("&lt;","<").replaceAll("&amp;","&");
-  const manualKeys=state=>new Set([...Object.keys(state.future),...Object.keys(state.holdings||{}).filter(id=>!works.has(id))]);
-  const allKeys=state=>new Set([...Object.keys(state.books),...Object.keys(state.holdings||{}).filter(id=>works.has(id))]);
+  const manualKeys=state=>new Set(Object.keys(state.personal||{}));
+  const allKeys=state=>new Set([...Object.keys(state.books),...Object.keys(state.holdings||{})].filter(id=>!state.personal?.[id]));
   const empty=()=>({schema:1,books:{},future:{}});
   function format({tracker,club,lists,favourites}){
+    personalBooks.upgrade(tracker);
+    const personal=[...manualKeys(tracker)];
+    const link=(id,w)=>tracker.personal?.[id]?"["+text(tracker.personal[id].title)+"](#personal-book-"+(personal.indexOf(id)+1)+")":guideLink(id,w);
     const clubs=clubIndex();
     const lines=[heading,"","Exported "+localDate()];
     const section=n=>lines.push("","## "+sections[n]);
@@ -725,12 +986,18 @@ const readingArchive=(()=>{
       if(tracker.books[id])record(tracker.books[id]);
     }
     section(1);
-    for(const id of manualKeys(tracker)){
-      const hold=tracker.holdings?.[id], item=tracker.future[id]||hold;
-      entry(text(item.title));
+    for(const [index,id] of personal.entries()){
+      const hold=tracker.holdings?.[id],item=tracker.personal[id];
+      entry("Personal book "+(index+1));
+      add("Title",item.title);
       if(item.author)add("Author",item.author);
-      add("Future reading",yes(!!tracker.future[id]));
+      if(item.isbn)add("ISBN",item.isbn);
+      if(item.published)add("First published",item.published);
+      if(item.pages)add("Pages",item.pages);
+      add("Difficulty",scoreLabel("difficulty",item.difficulty));
+      if(item.cover)lines.push("![Cover]("+item.cover+")");
       if(hold)add("Shelf",holdingLabels[hold.status]);
+      if(tracker.books[id])record(tracker.books[id]);
     }
     section(2);
     for(const [id,item] of Object.entries(club.books)){
@@ -802,13 +1069,18 @@ const readingArchive=(()=>{
     }
     const clubs=clubIndex();
     function linked(line,wc=false){
+      const local=!wc&&line.match(/^\[.*\]\(#personal-book-(\d+)\)$/);
+      if(local){
+        const id=[...manualKeys(tracker)][Number(local[1])-1];
+        require(id);return id;
+      }
       const marker="]("+bookRoot;
       const pos=line.lastIndexOf(marker);
       require(line.startsWith("[")&&pos>0&&line.endsWith(")"));
       const path=line.slice(pos+marker.length,-1);
       const id=path.split("/").at(-1);
       const w=wc?clubs.get(id):works.get(id);
-      require(w&&path===(wc?"club/"+w.year+"/":"book/")+id);
+      require(w&&!w.personal&&path===(wc?"club/"+w.year+"/":"book/")+id);
       return id;
     }
     const titleLine=()=>{const value=take().slice(4);require(value.trim());return value;};
@@ -852,10 +1124,25 @@ const readingArchive=(()=>{
           if(has("Status"))tracker.books[id]=record();
           require(tracker.books[id]||tracker.holdings?.[id]);
         }else if(n===1){
-          const item={title:plain(name),author:get("Author","")},id=newId();
-          if(bool("Future reading"))tracker.future[id]=item;
-          if(has("Shelf"))(tracker.holdings??={})[id]={...item,status:choice(holdingLabels,"Shelf")};
-          require(tracker.future[id]||tracker.holdings?.[id]);
+          const id=newId();
+          if(has("Title")){
+            require(name==="Personal book "+(manualKeys(tracker).size+1));
+            const item={title:get("Title"),author:get("Author",""),isbn:get("ISBN",""),
+              published:+get("First published","0"),pages:+get("Pages","0"),
+              difficulty:bands.difficulty.indexOf(get("Difficulty"))+1,cover:""};
+            if(peek().startsWith("![Cover](")){
+              const cover=take();require(cover.endsWith(")"));item.cover=cover.slice(9,-1);
+            }
+            (tracker.personal??={})[id]=item;
+            if(has("Shelf"))(tracker.holdings??={})[id]={status:choice(holdingLabels,"Shelf")};
+            if(has("Status"))tracker.books[id]=record();
+          }else{
+            const item={title:plain(name),author:get("Author","")};
+            if(bool("Future reading"))tracker.future[id]=item;
+            if(has("Shelf"))(tracker.holdings??={})[id]={...item,status:choice(holdingLabels,"Shelf")};
+            require(tracker.future[id]||tracker.holdings?.[id]);
+            personalBooks.upgrade(tracker);
+          }
         }else if(n===2){
           const id=linked(name,true);
           require(!club.books[id]);
@@ -940,24 +1227,27 @@ const readingArchive=(()=>{
       }
     }
     for(const [id,hold] of Object.entries(imported.holdings||{})){
-      if(works.has(id))(state.holdings??={})[id]??=hold;
-    }
-    const available=new Map();
-    const key=item=>JSON.stringify([item.title.trim().toLowerCase(),item.author.trim().toLowerCase()]);
-    for(const id of manualKeys(state)){
-      const k=key(state.future[id]||state.holdings[id]);
-      if(!available.has(k))available.set(k,[]);
-      available.get(k).push(id);
-    }
-    for(const id of manualKeys(imported)){
-      const hold=imported.holdings?.[id], item=imported.future[id]||hold;
-      const match=available.get(key(item))?.shift()||newId();
-      const {title,author}=state.future[match]||state.holdings?.[match]||item;
-      if(imported.future[id])state.future[match]??={title,author};
-      if(hold)(state.holdings??={})[match]??={title,author,status:hold.status};
+      (state.holdings??={})[id]??=hold;
     }
   }
   function combine(current,incoming){
+    const tracker=current.tracker,source=incoming.tracker;
+    const available=manualKeys(tracker),remap=new Map();
+    for(const [id,item] of Object.entries(source.personal||{})){
+      const match=[...available].find(k=>personalBooks.same(tracker.personal[k],item));
+      const target=match||id;
+      if(match){
+        available.delete(match);
+        const prior=tracker.personal[match];
+        for(const k of ["isbn","pages","published","cover"])prior[k] ||= item[k];
+      }else (tracker.personal??={})[target]=item;
+      remap.set(id,target);
+      if(id!==target)for(const map of [source.books,source.holdings]){
+        if(map?.[id]){map[target]=map[id];delete map[id];}
+      }
+    }
+    for(const list of [...Object.values(source.plans||{}),...Object.values(incoming.lists)])
+      list.ids=list.ids.map(id=>remap.get(id)||id);
     mergeEntries(current.tracker,incoming.tracker);
     mergeEntries(current.club,incoming.club);
     for(const [year,path] of Object.entries(incoming.tracker.plans||{})){
@@ -993,6 +1283,7 @@ const readingArchive=(()=>{
     for(const k of scopes){
       document[k]=stores[k].state;
       checkDocument(k,document[k]);
+      if(k==="tracker")personalBooks.upgrade(document[k]);
     }
     return {stores,fav,document};
   }
@@ -1011,7 +1302,8 @@ const readingArchive=(()=>{
     if(file.legacy){
       const {club,lists,...tracker}=file.legacy;
       checkDocument("tracker",tracker);
-      mergeBackup(current.tracker,tracker);
+      personalBooks.upgrade(tracker);
+      combine(current,{tracker,club:empty(),lists:{},favourites:[]});
       if(club!==undefined||lists!==undefined){
         checkDocument("club",club);
         checkDocument("lists",lists);
@@ -1133,7 +1425,7 @@ const weeklyBackup=(()=>{
   const pending=()=>state.download>state.last;
   function hasRecords(){
     const any=x=>Object.keys(x||{}).length>0;
-    return [...readingSnapshots.values()].some(({state:r})=>any(r.books)||any(r.future)||any(r.holdings)||any(r.plans))||
+    return [...readingSnapshots.values()].some(({state:r})=>any(r.books)||any(r.personal)||any(r.future)||any(r.holdings)||any(r.plans))||
       any(customSnapshot?.state)||favouriteState().items.length>0;
   }
   function due(){
@@ -1357,7 +1649,7 @@ function deskCard(b){
   const {record,name,url,guideId,length,scope,id}=b;
   const [key,r]=deskReading(record);
   const note=Object.values(record.journal).reverse().sort((a,b)=>b.date.localeCompare(a.date))[0];
-  return '<a class="desk-cover" href="'+url+'">'+(data.covers[guideId]?.asset?'<img data-jacket="'+s(guideId)+'" class="desk-jacket" alt="" src="./'+s(data.covers[guideId].asset)+'">':'')+'<span>'+s(name)+'</span></a>'+
+  return '<a class="desk-cover" href="'+url+'">'+(data.covers[guideId]?.asset?'<img data-jacket="'+s(guideId)+'" class="desk-jacket" alt="" src="'+s(data.covers[guideId].asset)+'">':'')+'<span>'+s(name)+'</span></a>'+
     '<div class="desk-pace">'+paceSummary(r,length)+'</div>'+
     '<div class="desk-journal"><small>'+(note?'Latest note · '+s(note.date):'Journal')+'</small><p>'+
       (note?s(note.text):'What would you like to remember?')+'</p></div>'+
@@ -1663,7 +1955,7 @@ const yearPath=(()=>{
   function options(query,source,plan){
     const state=readingSnapshots.get("tracker").state;
     const list=data.lists[source];
-    const ids=guideIds.filter(id=>!plan.ids.includes(id)&&(source==="all"||source==="owned"&&state.holdings?.[id]?.status==="owned"||
+    const ids=[...guideIds,...Object.keys(state.personal||{})].filter(id=>!plan.ids.includes(id)&&(source==="all"||source==="owned"&&state.holdings?.[id]?.status==="owned"||
       source==="future"&&state.books[id]?.status==="future"||list?.ids.includes(id))&&
       normal(title(id)+" "+works.get(id).author).includes(normal(query))).sort((a,b)=>title(a).localeCompare(title(b)));
     return ids.map(id=>'<option value="'+s(id)+'">'+s(title(id)+' — '+works.get(id).author+' · '+readingLength(id).maxHours+' h')+'</option>').join("")||'<option value="">No more matches</option>';
@@ -1691,7 +1983,7 @@ const yearPath=(()=>{
         const eta=r.finish<Date.UTC(10000,0,1)?date(r.finish):"Beyond range";
         const move=(act,icon,label,disabled=false)=>'<button type="button" data-year-action="'+act+'" aria-label="'+s(label+' '+title(id))+'"'+(disabled?' disabled':'')+'>'+icon+'</button>';
         return '<li data-year-id="'+id+'"><span>'+(i+1)+'</span><a href="'+book(id)+'">'+thumb(id)+'</a><div>'+href(book(id),title(id))+
-          '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+r.length.pages+' pp</small></div>'+
+          '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+r.length.pages+(r.length.assumed?" pp assumed":" pp")+'</small></div>'+
           '<div class="year-finish">'+(r.done?'Finished':fmt(r.hours)+' h left'+(r.progress?' · '+Math.floor(r.progress*100)+'%':''))+
           '<small>'+(!r.done&&a.weeks?'By '+eta:'')+'</small></div><div class="year-move">'+move("up","↑","Move up",!i)+move("down","↓","Move down",i===a.rows.length-1)+move("remove","×","Remove")+'</div></li>';
       }).join("")+'</ol>';

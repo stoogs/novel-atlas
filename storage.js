@@ -85,15 +85,28 @@ function checkDocument(scope, state) {
       names.add(name);
       check(Array.isArray(item.ids) && Array.isArray(item.pending) && item.ids.length+item.pending.length>0 &&
         item.ids.length+item.pending.length<=1000 && new Set(item.ids).size===item.ids.length);
-      item.ids.forEach(id=>check(works.has(id)));
+      item.ids.forEach(id=>check(works.has(id)||typeof id==="string"&&/^[a-f0-9]{32}$/.test(id)));
       item.pending.forEach(x=>string(x,450,true));
     });
     return;
   }
-  const known = scope==="club" ? clubKeys() : works;
+  const known = scope==="club" ? clubKeys() : new Set(data.works.filter(w=>!w.personal).map(w=>w.id));
   check(object(state));
-  fields(state,["schema","books","future",...(scope==="tracker"?["holdings","plans"].filter(k=>Object.hasOwn(state,k)):[])]);
+  fields(state,["schema","books","future",...(scope==="tracker"?["holdings","plans","personal"].filter(k=>Object.hasOwn(state,k)):[])]);
   check(state.schema===1 && object(state.books));
+  if(Object.hasOwn(state,"personal")){
+    check(object(state.future)&&!Object.keys(state.future).length);
+    each(state.personal,10000,(item,id)=>{
+      fields(item,["title","author","isbn","published","pages","difficulty","cover"]);
+      titleFields(item);
+      string(item.isbn,13); string(item.cover,48000);
+      check(!item.isbn||/^(?:\d{9}[\dX]|97[89]\d{10})$/.test(item.isbn));
+      check(!item.cover||/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(item.cover));
+      for(const [k,min,max] of [["pages",0,999999],["published",0,9999],["difficulty",1,3]])
+        check(Number.isInteger(item[k])&&item[k]>=min&&item[k]<=max);
+      known.add(id);
+    });
+  }
   if(Object.hasOwn(state,"plans")){
     check(object(state.plans));
     for(const [year,p] of Object.entries(state.plans)){
@@ -101,7 +114,7 @@ function checkDocument(scope, state) {
       fields(p,["minutes","days","speed","history","ids"]);
       check(Number.isInteger(p.minutes)&&p.minutes>=1&&p.minutes<=1440&&Number.isInteger(p.days)&&p.days>=1&&p.days<=7);
       check(Number.isInteger(p.speed)&&p.speed>=25&&p.speed<=400&&typeof p.history==="boolean");
-      check(Array.isArray(p.ids)&&new Set(p.ids).size===p.ids.length&&p.ids.every(id=>known.has(id)&&readingLength(id)));
+      check(Array.isArray(p.ids)&&new Set(p.ids).size===p.ids.length&&p.ids.every(id=>known.has(id)&&(state.personal?.[id]||readingLength(id))));
     }
   }
   for (const [id,record] of Object.entries(state.books)) {

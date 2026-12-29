@@ -26,8 +26,8 @@ class Privacy:
         self.next=get_response
     def __call__(self,request):
         response=self.next(request)
-        response['Content-Security-Policy']=("default-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self'")
+        response['Content-Security-Policy']=("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self' https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org")
         if 'Cache-Control' not in response:
             response['Cache-Control']='no-store, private'
         return response

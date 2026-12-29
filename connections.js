@@ -2,7 +2,7 @@
 
 const listsUrl = key => "#/lists/"+key;
 const influenceUrl = id => "#/influences/"+id;
-const byline = w => w.authorId ? href(person(w.authorId),w.author,"author-link") : "Collective work";
+const byline = w => w.personal ? s(w.author||"Personal book") : w.authorId ? href(person(w.authorId),w.author,"author-link") : "Collective work";
 const linksBar = () => '<div class="discovery-nav">'+href("#/lists","All lists","text-link")+
   href("#/influences","Influence tree","text-link")+href("#/library","Library","text-link")+'</div>';
 function tagsFor(w){
@@ -27,7 +27,7 @@ function listRow(w,key){
   const time=sec==null?"":'<a class="timecode" href="https://www.youtube.com/watch?v='+list.video+'&amp;t='+sec+
     's" target="_blank" rel="noreferrer">'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,"0")+' ↗</a>';
   return '<li class="title-row"><div>'+coverMark(w.id)+thumb(w.id)+'</div><div class="row-copy">'+href(book(w.id),w.title,"row-title")+
-    '<div class="metadata">'+byline(w)+' · '+(publicationDate(w)?s(publicationDate(w))+' · ':"")+(guide(w.id) ? durationText(readingLength(w.id))+" · Full guide" : "Index entry")+
+    '<div class="metadata">'+byline(w)+' · '+(publicationDate(w)?s(publicationDate(w))+' · ':"")+(guide(w.id) ? durationText(readingLength(w.id))+" · Full guide" : w.personal ? durationText(readingLength(w.id))+" · Personal book" : "Index entry")+
     '</div>'+tagsFor(w)+'</div><div class="row-actions">'+time+clubLogs(w)+'</div></li>';
 }
 
@@ -141,6 +141,7 @@ document.addEventListener("click",e=>{
 
 let customSnapshot=null, listError="";
 function useLists(result){
+  if(Object.values(result.state).some(item=>item.ids.some(id=>!works.has(id))))throw new Error("Missing personal book. Reload your library.");
   customSnapshot=result;
   for(const [key,list] of Object.entries(data.lists)) if(list.personal) delete data.lists[key];
   for(const w of works.values()) w.lists=w.lists.filter(k=>Object.hasOwn(data.lists,k));

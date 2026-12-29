@@ -1836,3 +1836,28 @@ h3{font-size:1.35rem}
 .flip-front{position:absolute;inset:0;pointer-events:none;background:#181225;display:grid;place-items:center}
 .flip-front>img{width:100%;height:100%;display:block;position:absolute;inset:0;object-fit:fill}
 @media(max-width:390px){.back-face{padding:15px;gap:9px}.back-face :is(select,input,textarea){font-size:16px;padding:6px}.back-heading h2{font-size:1.42rem}}
+
+/* Private editions */
+.edition-summary{margin:18px 0 12px}
+.edition-summary .eyebrow{color:var(--mint);margin-bottom:5px}
+.edition-summary .metadata{margin:5px 0 14px}
+.edition-grid{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}
+.edition-form,.edition-form label,.edition-grid>*{min-width:0}
+.tracker-body .edition-form{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.edition-form input,.edition-form select{width:100%;min-width:0;max-width:100%}
+.edition-form button{justify-self:start}
+.personal-book .reader,.personal-book .shelf-caption{overflow-wrap:anywhere}
+@media(max-width:450px){.edition-grid{grid-template-columns:1fr}}
+.lookup-actions,.cover-choice{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.lookup-actions small,.cover-choice label{flex:1 1 152px;min-width:0}
+.cover-choice img{width:53px;max-height:86px;object-fit:contain}
+.cover-choice input{font-size:12px}
+.cover-choice input::file-selector-button{border:0;border-radius:4px;padding:5px 8px;background:#423461;color:white}
+.edition-form small,.lookup-status{font:400 12px/1.45 var(--sans);color:var(--muted)}
+.lookup-status{color:var(--mint)}
+.lookup-results:empty,.lookup-status:empty{display:none}
+.lookup-results button{display:block;width:100%;text-align:left;color:var(--ink);border:1px solid var(--rule);background:#29223f;padding:9px 10px;margin-bottom:4px;line-height:1.35;overflow-wrap:anywhere}
+.lookup-results button:hover,.lookup-results button:focus-visible{background:#463568}
+.edition-form [hidden]{display:none}
+.edition-form[aria-busy=true]{cursor:progress;opacity:.82}
+.future-forms{align-items:start}
