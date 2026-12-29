@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if joining %}Join{% else %}Sign in{% endif %} · The Novel Atlas</title>
+<link rel="stylesheet" href="/account.css"><script defer src="/access.js"></script></head>
+<body><main><div class="brand"><i></i>The Novel Atlas</div>
+<section><span class="overline">{% if joining %}Private invitation{% else %}Reader sign-in{% endif %}</span>
+<h1>{% if joining %}Start your shelf{% else %}Open your shelf{% endif %}</h1>
+<p>{% if joining %}One account for your books and notes across devices. No email needed.{% else %}Your books, reading lists and journal travel with you.{% endif %}</p>
+<form method="post" id="access">{% csrf_token %}
+{% if joining %}<input type="hidden" name="invitation">{% endif %}
+<label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
+<label>Password<input type="password" name="{% if joining %}password1{% else %}password{% endif %}" autocomplete="{% if joining %}new-password{% else %}current-password{% endif %}" {% if joining %}minlength="15"{% endif %} required></label>
+{% if joining %}<small>Use a unique passphrase of at least 15 characters.</small>
+<label>Confirm password<input type="password" name="password2" autocomplete="new-password" required></label>
+<label class="ack"><input type="checkbox" required name="saved">I’ve saved my username and password somewhere safe. If I lose them, my journal can’t be recovered.</label>{% endif %}
+<p class="notice" role="alert"></p><button disabled>{% if joining %}Create my account{% else %}Sign in{% endif %} →</button></form>
+<noscript>Enable JavaScript to open your private shelf.</noscript>
+{% if joining %}<a href="/login/">Already a reader? Sign in</a>{% else %}<small>New reader? Open the invitation link you received. There’s no email or password reset.</small>{% endif %}
+</section></main></body></html>

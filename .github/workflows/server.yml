@@ -1,0 +1,32 @@
+name: Server smoke test
+on:
+  push:
+    branches: [server]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify HTTPS and persistent data
+        run: |
+          set -eu
+          umask 077
+          printf 'ATLAS_DOMAIN=localhost\nATLAS_SECRET=%s\n' "$(openssl rand -hex 48)" > .env
+          docker compose config --quiet
+          docker compose up --wait --wait-timeout 180 --build -d
+          docker compose exec -T proxy caddy validate --config /etc/caddy/Caddyfile
+          curl --retry 8 --retry-connrefused --retry-delay 2 -kfSs https://localhost/login/ | grep -q 'Open your shelf'
+          test "$(curl -ks -o /dev/null -w '%{http_code}' 'https://localhost/api/records/?scope=tracker')" = 401
+          docker compose exec -T reader python manage.py invite --owner | grep -q '^https://localhost/join/#'
+          docker compose restart reader
+          docker compose exec -T reader python manage.py shell -c 'from server.models import Invitation; assert Invitation.objects.filter(owner=True).count()==1'
+      - if: failure()
+        run: docker compose logs --tail 60
+      - if: always()
+        run: docker compose down -v

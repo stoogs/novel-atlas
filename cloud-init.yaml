@@ -1,0 +1,10 @@
+#cloud-config
+# For a new host with Docker Engine and Docker Compose v2 already installed.
+# Replace books.example.org with your DNS name before provisioning.
+packages:
+  - git
+  - openssl
+runcmd:
+  - systemctl enable --now docker
+  - git clone --single-branch --branch server https://github.com/stoogs/novel-atlas.git /opt/novel-atlas
+  - sh /opt/novel-atlas/launch.sh books.example.org

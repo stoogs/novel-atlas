@@ -1,0 +1,62 @@
+# The Novel Atlas · Server edition
+
+Host a small, invitation-only reading group on one machine. Each reader has their own username and password. Sign in on a second device and reload to pick up saved changes. The owner issues invitations. There is no email service, reader directory, or journal viewer for the owner.
+
+This branch keeps the [public reader](https://stoogs.github.io/novel-atlas/) separate. Existing local records stay where they are until the reader chooses to import them.
+
+## First launch
+
+Use a fresh Linux server with Docker Engine, Docker Compose v2 with `--wait`, Git and OpenSSL. A DigitalOcean Docker Droplet is one option. For a small private group start with 2 GB of RAM. Use an SSH key. Point a DNS name such as `books.example.org` to the server's IP. Allow inbound TCP ports 80 and 443 and restrict SSH to trusted addresses. Avoid publishing the application port or the SQLite directory.
+
+Run these in a private SSH session. Replace the example hostname with yours. Caddy requests a TLS certificate when the domain resolves publicly.
+
+```sh
+git clone --branch server --single-branch https://github.com/stoogs/novel-atlas.git
+cd novel-atlas
+sh launch.sh books.example.org
+docker compose exec -T reader python manage.py invite --owner
+```
+
+Open the printed owner link yourself. Save your username and a unique password in a password manager before completing signup. **Do not share this first link.** Once signed in, choose **Account → Create an invitation → Copy link**. Send one link privately per person. Each is valid for one registration within 72 hours. After joining, readers can bookmark the site address without the invitation. Never ask anyone for their password.
+
+The launch script creates a private `.env` file the first time and reuses it on subsequent launches. To change the hostname, edit `ATLAS_DOMAIN` in that file and run the launcher again. Keep the secret intact. Containers restart after a reboot if Docker starts automatically.
+
+### Optional automatic first boot
+
+On an image with Docker Compose preinstalled, edit `cloud-init.yaml` before using it as Droplet user data. Replace the hostname and ensure the DNS and firewall settings above are ready. When provisioning finishes, SSH in and run the following. The boot script never creates or prints an invitation.
+
+```sh
+cd /opt/novel-atlas
+docker compose ps
+docker compose exec -T reader python manage.py invite --owner
+```
+
+## Privacy and recovery
+
+- Use a separate account for each reader. Anyone using the same credentials can see and edit that reader’s shelf.
+- The browser encrypts the personal tracker, WC records, custom lists and favourite filters with Web Crypto before saving. The server stores ciphertext, usernames, password hashes, salts, sessions and operational metadata including failed sign-in information. It can observe network requests and times. The live server receives the login password over HTTPS and controls the JavaScript. Readers must trust its operator. This design does not protect against a malicious or compromised server or device.
+- Django uses Argon2 for password verification. The browser derives a separate AES-GCM key using PBKDF2 and a random salt for each account. Sign in again in a new tab or after closing the tab. Sign out on shared devices. View positions and unsaved drafts stay local.
+- **There is no password recovery.** An administrator resetting the password would not unlock existing data. Do not use Django password resets. If a reader loses their credentials, they need a new invitation and a backup to recover exported records. Do not delete the original account in the meantime.
+- A saved record becomes available on the other device after reload. Simultaneous edits to the same record group trigger a conflict. Copy any draft before reloading. There is no background offline queue.
+- To migrate from GitHub Pages open **Tracker → Reading backup → Export backup** on the original device. On the new site open **Tracker → Reading backup → Import backup**. This merges personal records, shelf, shopping, WC and custom lists. Browser-only favourites from the old site must be saved again. The exported JSON is **readable**. Keep it private. Do not upload existing SQLite files to the web directory.
+- This is a private pilot. Test with disposable accounts before using sensitive journals. Arrange updates, backups and a privacy notice before inviting a wider audience.
+
+## Maintenance
+
+Keep a protected copy of `.env` and regular off-server backups of SQLite. The named volume `novel-atlas_readers` holds the database. The following makes a consistent SQLite snapshot under `private/` in your checkout. The snapshot also contains sign-in data. Encrypt it before transferring it off the host.
+
+```sh
+umask 077
+mkdir -p private
+docker compose exec -T reader python -c 'import sqlite3; a=sqlite3.connect("/data/readers.sqlite3"); b=sqlite3.connect("/tmp/snapshot.sqlite3"); a.backup(b); b.close(); a.close()'
+docker compose cp reader:/tmp/snapshot.sqlite3 "private/readers-$(date +%Y%m%d-%H%M%S).sqlite3"
+docker compose exec -T reader rm /tmp/snapshot.sqlite3
+```
+
+Test restoring to a new empty volume on a separate host before relying on backups. Retain the source database until the new copy is verified. For migration, keep all records together including salts and users. Rotate the Django secret on a new host to invalidate prior sessions. The browser encryption salts live in the database.
+
+Update from this branch after backing up with `git pull --ff-only` and `sh launch.sh`. Also refresh base images and security patches regularly. Run `docker compose exec -T reader python manage.py clearsessions` periodically. Never run `docker compose down -v` on a live installation because it deletes the volumes. A plain `docker compose down` retains them.
+
+## How the build works
+
+The public site assets at the repository root are the same catalogue used on Pages. `accounts/assemble.py` creates the authenticated reader inside the container. Only Caddy publishes ports. The Django app accepts proxy headers solely behind that proxy. Do not expose port 8000, enable debug mode or serve the project folder directly. The `server` workflow uses temporary data for an HTTPS and restart smoke test. To run the browser checks separately, assemble into a clean folder and run `accounts/test_reader.py` with that folder and a Python executable from an environment containing the pinned packages. The test runner needs Playwright and Chromium.

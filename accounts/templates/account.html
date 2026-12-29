@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account · The Novel Atlas</title><link rel="stylesheet" href="/account.css"><script defer src="/access.js"></script></head>
+<body><main><div class="brand"><i></i>The Novel Atlas</div>
+<section><span class="overline">Reader account</span><h1>{{ user.username }}</h1>
+<a href="/">← Back to the Atlas</a>
+<p>Sign in on another device with the same username and password. Reload for the latest changes. Save your credentials somewhere safe. There is no password reset.</p>
+{% if user.is_staff %}<form method="post">{% csrf_token %}<button>Create an invitation</button></form>
+{% if link %}<label>Single-use link · expires in 72 hours<input id="invite" readonly value="{{ link }}"></label><button type="button" id="copy">Copy link</button>{% endif %}
+<small>Send one invitation privately to each reader. Anyone with an unused link can claim it.</small>{% endif %}
+<p><a href="/#/tracker/all">Reading backup ↗</a></p>
+<small>Export a backup before moving existing records. Keep the downloaded file private. It contains readable notes.</small>
+<form action="/logout/" method="post">{% csrf_token %}<button class="secondary">Sign out</button></form>
+</section></main></body></html>

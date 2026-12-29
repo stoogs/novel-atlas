@@ -1,0 +1,38 @@
+name: novel-atlas
+services:
+  reader:
+    build: .
+    environment:
+      ATLAS_SECRET: ${ATLAS_SECRET:?Run the launch script first}
+      ATLAS_ORIGIN: https://${ATLAS_DOMAIN:?Set the domain}
+    volumes:
+      - readers:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request as u; h=os.environ['ATLAS_ORIGIN'].split('//')[1]; u.urlopen(u.Request('http://127.0.0.1:8000/login/',headers={'Host':h,'X-Forwarded-Proto':'https'}),timeout=4)"]
+      interval: 20s
+      timeout: 6s
+      retries: 5
+      start_period: 30s
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      reader:
+        condition: service_healthy
+    environment:
+      ATLAS_DOMAIN: ${ATLAS_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  readers:
+  certificates:
+  caddy_config:

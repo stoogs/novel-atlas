@@ -1,0 +1,10 @@
+{$ATLAS_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 34MB
+    }
+    reverse_proxy reader:8000 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}
