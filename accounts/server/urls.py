@@ -7,5 +7,6 @@ urlpatterns=[
     path('account/',views.account),
     path('logout/',views.leave),
     path('api/records/',views.records),
+    path('api/guide/',views.guide),
     path('<str:name>',views.asset),
 ]

@@ -3,6 +3,8 @@ services:
   reader:
     build: .
     environment:
+      ATLAS_GUIDE_KEY: ${ATLAS_GUIDE_KEY:-}
+      ATLAS_GUIDE_MODEL: ${ATLAS_GUIDE_MODEL:-gpt-5-mini}
       ATLAS_SECRET: ${ATLAS_SECRET:?Run the launch script first}
       ATLAS_ORIGIN: https://${ATLAS_DOMAIN:?Set the domain}
     volumes:

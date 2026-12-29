@@ -97,7 +97,8 @@ function checkDocument(scope, state) {
   if(Object.hasOwn(state,"personal")){
     check(object(state.future)&&!Object.keys(state.future).length);
     each(state.personal,10000,(item,id)=>{
-      fields(item,["title","author","isbn","published","pages","difficulty","cover"]);
+      fields(item,["title","author","isbn","published","pages","difficulty","cover",...(Object.hasOwn(item,"guideText")?["guideText"]:[])]);
+      if(Object.hasOwn(item,"guideText"))string(item.guideText,48000,true);
       titleFields(item);
       string(item.isbn,13); string(item.cover,48000);
       check(!item.isbn||/^(?:\d{9}[\dX]|97[89]\d{10})$/.test(item.isbn));

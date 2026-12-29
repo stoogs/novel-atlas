@@ -15,6 +15,20 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_POST
 from .models import Invitation, Record, ReaderSalt
+from . import guide_service
+
+@require_POST
+def guide(request):
+    vault=request.headers.get("X-Atlas-Vault")
+    if not request.user.is_authenticated or not vault or request.session.get("vault")!=vault:
+        return fail("Sign in again before continuing.",401)
+    if request.content_type!="application/json" or len(request.body)>4096:
+        return fail("Only book details are accepted.")
+    try:
+        return JsonResponse(guide_service.generate(json.loads(request.body),request.user.pk))
+    except ValueError as exc:
+        return fail(str(exc))
+
 
 def client_ip(request):
     if settings.LOCAL:
@@ -27,7 +41,7 @@ class Privacy:
     def __call__(self,request):
         response=self.next(request)
         response['Content-Security-Policy']=("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self' https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org")
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; connect-src 'self' https://openlibrary.org https://itunes.apple.com https://covers.openlibrary.org https://archive.org https://*.archive.org")
         if 'Cache-Control' not in response:
             response['Cache-Control']='no-store, private'
         return response
@@ -81,7 +95,7 @@ def access(request,joining=False):
 @login_required
 def atlas(request):
     backup=salted_hmac("atlas-weekly",request.user.readersalt.salt).hexdigest()
-    return render(request,'reader.html',{'backup':backup,'vault':request.session.get('vault',''),'token':get_token(request)})
+    return render(request,'reader.html',{'backup':backup,'vault':request.session.get('vault',''),'token':get_token(request),'guide_enabled':'yes' if guide_service.enabled() else 'no'})
 
 @login_required
 @require_http_methods(['GET','POST'])

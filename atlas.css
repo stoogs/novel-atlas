@@ -1861,3 +1861,19 @@ h3{font-size:1.35rem}
 .edition-form [hidden]{display:none}
 .edition-form[aria-busy=true]{cursor:progress;opacity:.82}
 .future-forms{align-items:start}
+.guide-studio{margin:12px 0;overflow-wrap:anywhere}
+.guide-studio summary{cursor:pointer}
+.guide-studio[open]>summary,.draft-preview>.eyebrow{color:var(--mint)}
+.guide-studio>p,.draft-preview>p,.guide-studio label,.guide-studio small,.guide-sources{font:400 14px/1.55 var(--sans);margin:10px 0}
+.guide-studio label{display:block}
+.guide-studio textarea{box-sizing:border-box;display:block;background:var(--paper);color:var(--ink);width:100%;min-height:9em;resize:vertical;padding:10px;border:1px solid var(--rule);font:14px/1.5 var(--sans);margin:6px 0}
+.guide-studio [hidden]{display:none}
+.guide-studio .cluster{flex-wrap:wrap;gap:12px}
+.guide-studio input[type=file]{display:block;max-width:100%;margin-top:5px}
+.guide-studio .debt-check{color:var(--mint)}
+.guide-studio .draft-status{color:var(--accent)}
+.draft-preview details{margin:10px 0}
+.guide-sources a{text-decoration:underline;text-underline-offset:3px}
+.my-essay{scroll-margin-top:100px;margin-top:24px}
+.my-essay .lineage-summary{margin-block:14px}
+.guide-studio button{white-space:normal}

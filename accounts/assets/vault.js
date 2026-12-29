@@ -67,3 +67,15 @@ async function savePreferences(state){
 }
 
 const accountArchive={accept(snapshot){preferences=snapshot;}};
+
+async function researchBook({title,author,isbn}){
+  const headers={"Content-Type":"application/json"};
+  if(document.body.dataset.vault){
+    headers["X-Atlas-Vault"]=document.body.dataset.vault;
+    headers["X-CSRFToken"]=document.body.dataset.token;
+  }
+  const response=await fetch("/api/guide/",{method:"POST",headers,body:JSON.stringify({title,author,isbn})});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||"Guide unavailable. Use the research brief instead.");
+  return result.text;
+}
