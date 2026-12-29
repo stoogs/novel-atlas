@@ -4,7 +4,7 @@ const readingStatus = {
   unread: "Unread", future: "Want to read", reading: "Reading",
   finished: "Finished", paused: "Paused", stopped: "Stopped",
 };
-const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records", memory:"Literary memory"};
+const trackerTabs = {reading:"Current reading", finished:"Completed", future:"Future reading", shelf:"My shelf", shopping:"Shopping list", all:"All records", year:"Year path", memory:"Literary memory"};
 const readingSnapshots = new Map();
 const readingLoads = new Map();
 const trackerScope = body => body.dataset.trackerScope || "tracker";
@@ -23,7 +23,7 @@ const unavailableTracker = () =>
 
 function bookAnchor(id) {
   const art = data.covers[id];
-  const thumbnail = art ? '<img src="'+s(art.asset)+'" alt="">' :
+  const thumbnail = art ? '<img data-jacket="'+s(id)+'" src="'+s(art.asset)+'" alt="">' :
     '<span aria-hidden="true" style="background:'+colour(id)+'">✧</span>';
   return '<div class="book-anchor">'+thumbnail+'<span class="book-anchor-title">'+s(title(id))+'</span>'+
     '<button type="button" data-log-jump>Reading log</button></div>';
@@ -170,7 +170,7 @@ async function loadTracker(body) {
   body.setAttribute("aria-busy", "true");
   const scope = trackerScope(body);
   try {
-    const withClub = body.dataset.trackerTab==="memory" || body.dataset.badges && clubEntries(body.dataset.badges).length;
+    const withClub = ["year","memory"].includes(body.dataset.trackerTab) || body.dataset.badges && clubEntries(body.dataset.badges).length;
     const club = withClub ? readSnapshot("club").catch(()=>readingSnapshots.delete("club")) : null;
     await readSnapshot(scope);
     if (club) await club;
@@ -314,7 +314,7 @@ function trackerRows(state, tab) {
       : meta("Reading estimate open");
     const number = future && profile && length ? '<span class="future-rank">'+(index+1)+'.</span> ' : '';
     const jacket = data.covers[item.id];
-    const thumbnail = jacket ? '<a href="'+book(item.id)+'" tabindex="-1" aria-hidden="true"><img class="record-art" src="'+jacket.asset+'" alt=""></a>' : '';
+    const thumbnail = jacket ? '<a href="'+book(item.id)+'" tabindex="-1" aria-hidden="true"><img data-jacket="'+s(item.id)+'" class="record-art" src="'+jacket.asset+'" alt=""></a>' : '';
     return '<li>'+thumbnail+'<div class="record-copy"><h3>'+number+name+'</h3><div class="metadata">'+(item.record ? byline(works.get(item.id)) : s(item.author))+
       ' · '+s(tags.join(" · "))+'</div>'+basis+(item.record ? tagsFor(works.get(item.id)) : "")+'</div>'+
       (future ? holdingForm(item.id,state.holdings?.[item.id]?.status) : '')+
@@ -333,7 +333,7 @@ function shelfRows(state, tab) {
   const cards = ordered.map(({id,work})=>{
       const known = works.has(id);
       const art = known ? '<a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>' :
-        '<div class="manual-spine" aria-hidden="true">'+s(work.title.slice(0,80))+'</div>';
+        '<div class="manual-spine" data-jacket="'+s(id)+'" aria-hidden="true">'+s(work.title.slice(0,80))+'</div>';
       const status = known ? progressLabel(state.books[id]?.status) : state.future[id] ? "To read" : "Added by you";
       return '<li>'+coverMark(id)+'<div class="shelf-art">'+art+'</div><div class="shelf-caption">'+
         '<div class="shelf-state">'+status+'</div><h3>'+(known ? href(book(id),work.title) : s(work.title))+'</h3>'+
@@ -385,6 +385,11 @@ function fillTracker(body) {
     body.innerHTML = bookTracker(state.books[work] || emptyBook());
   } else {
     const tab = body.dataset.trackerTab;
+    if(tab==="year"){
+      body.innerHTML=trackerNotice()+yearPath.view()+readingArchive.controls();
+      yearPath.mount(body);
+      return;
+    }
     if(tab==="memory"){
       body.innerHTML=trackerNotice()+readingArchive.controls()+(!readingSnapshots.has("club")?'<p>Club data unavailable. Reload to include both journals.</p>':'')+literaryMemory.view();
       literaryMemory.mount(body);
@@ -525,6 +530,7 @@ document.addEventListener("submit", async event => {
       method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
     });
     readingSnapshots.set(scope,saved);
+    yearPath.refresh();
     refreshMarks();
     if(body.dataset.quickId){
       showQuickSave(body.dataset.quickId,saved.state);
@@ -752,6 +758,17 @@ const readingArchive=(()=>{
         if(topic)add("Topic",topic);
       }
     }
+    if(Object.keys(tracker.plans||{}).length){
+      lines.push("","## Yearly reading paths");
+      for(const [year,p] of Object.entries(tracker.plans)){
+        entry(year);
+        add("Minutes per day",p.minutes);
+        add("Days per week",p.days);
+        add("Speed vs Atlas",p.speed+"%");
+        add("Use recent pace",yes(p.history));
+        p.ids.forEach((id,i)=>lines.push((i+1)+". "+link(id)));
+      }
+    }
     lines.push("",ending,"");
     return lines.join("\n");
   }
@@ -868,6 +885,22 @@ const readingArchive=(()=>{
         }
       }
     }
+    if(peek()==="## Yearly reading paths"){
+      take();
+      tracker.plans={};
+      while(peek().startsWith("### ")){
+        const year=titleLine();
+        require(/^\d{4}$/.test(year)&&!tracker.plans[year]);
+        const minutes=Number(get("Minutes per day")),days=Number(get("Days per week")),speed=get("Speed vs Atlas");
+        require(/^\d+%$/.test(speed));
+        const p=tracker.plans[year]={minutes,days,speed:parseInt(speed,10),history:bool("Use recent pace"),ids:[]};
+        while(/^\d+\. /.test(peek())){
+          const prefix=(p.ids.length+1)+". ";
+          require(peek().startsWith(prefix));
+          p.ids.push(linked(take().slice(prefix.length)));
+        }
+      }
+    }
     require(take()===ending&&peek()==="");
     checkDocument("tracker",tracker);
     checkDocument("club",club);
@@ -927,6 +960,11 @@ const readingArchive=(()=>{
   function combine(current,incoming){
     mergeEntries(current.tracker,incoming.tracker);
     mergeEntries(current.club,incoming.club);
+    for(const [year,path] of Object.entries(incoming.tracker.plans||{})){
+      const prior=(current.tracker.plans??={})[year];
+      if(!prior)current.tracker.plans[year]=path;
+      else prior.ids=[...new Set([...prior.ids,...path.ids])];
+    }
     const named=(values,name)=>values.find(v=>v.name.toLowerCase()===name.toLowerCase());
     for(const list of Object.values(incoming.lists)){
       const prior=named(Object.values(current.lists),list.name);
@@ -965,7 +1003,7 @@ const readingArchive=(()=>{
     return [count(allKeys(doc.tracker).size,"catalogue book"),manualKeys(doc.tracker).size+" added by hand",
       count(Object.keys(doc.club.books).length,"club record"),count(amount("reads"),"reading"),
       count(amount("journal"),"journal entry","journal entries"),count(Object.keys(doc.lists).length,"list"),
-      count(doc.favourites.length,"favourite filter")].join(" · ");
+      count(doc.favourites.length,"favourite filter"),count(Object.keys(doc.tracker.plans||{}).length,"year path")].join(" · ");
   }
   async function restore(file){
     const {stores,document:current,fav}=await snapshot();
@@ -1095,7 +1133,7 @@ const weeklyBackup=(()=>{
   const pending=()=>state.download>state.last;
   function hasRecords(){
     const any=x=>Object.keys(x||{}).length>0;
-    return [...readingSnapshots.values()].some(({state:r})=>any(r.books)||any(r.future)||any(r.holdings))||
+    return [...readingSnapshots.values()].some(({state:r})=>any(r.books)||any(r.future)||any(r.holdings)||any(r.plans))||
       any(customSnapshot?.state)||favouriteState().items.length>0;
   }
   function due(){
@@ -1319,7 +1357,7 @@ function deskCard(b){
   const {record,name,url,guideId,length,scope,id}=b;
   const [key,r]=deskReading(record);
   const note=Object.values(record.journal).reverse().sort((a,b)=>b.date.localeCompare(a.date))[0];
-  return '<a class="desk-cover" href="'+url+'">'+(data.covers[guideId]?.asset?'<img class="desk-jacket" alt="" src="./'+s(data.covers[guideId].asset)+'">':'')+'<span>'+s(name)+'</span></a>'+
+  return '<a class="desk-cover" href="'+url+'">'+(data.covers[guideId]?.asset?'<img data-jacket="'+s(guideId)+'" class="desk-jacket" alt="" src="./'+s(data.covers[guideId].asset)+'">':'')+'<span>'+s(name)+'</span></a>'+
     '<div class="desk-pace">'+paceSummary(r,length)+'</div>'+
     '<div class="desk-journal"><small>'+(note?'Latest note · '+s(note.date):'Journal')+'</small><p>'+
       (note?s(note.text):'What would you like to remember?')+'</p></div>'+
@@ -1533,4 +1571,490 @@ const literaryMemory=(()=>{
     });
   }
   return {home,view,mount};
+})();
+
+const yearPath=(()=>{
+  const today=()=>localDate(), thisYear=()=>Number(today().slice(0,4)), day=86400000;
+  const plans=()=>readingSnapshots.get("tracker")?.state.plans||{};
+  const defaults=()=>({minutes:30,days:5,speed:100,history:true,ids:[]});
+  const get=y=>plans()[y]||defaults();
+  const selected=()=>Number(Object.keys(plans()).find(k=>+k>=thisYear()&&plans()[k].ids.length)||thisYear());
+  const fmt=n=>Number(n.toFixed(1)).toLocaleString();
+  const date=t=>new Date(t).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+  const yearOptions=y=>[...new Set([...Object.keys(plans()).map(Number),...Array.from({length:11},(_,i)=>thisYear()+i),+y])]
+    .sort((a,b)=>a-b).map(n=>'<option'+(n===+y?' selected':'')+'>'+n+'</option>').join("");
+  const full=b=>b.scope!=="club"||!b.length.scope;
+  function observed(books,now){
+    const from=now-89*day;
+    let first=now,work=0;
+    const seen=new Set();
+    for(const b of books){
+      if(!b.length)continue;
+      for(const r of Object.values(b.record.reads)){
+        const start=Date.parse(r.start),end=r.finish?Date.parse(r.finish):now;
+        if(!r.start||end<from||start>now||end>now||end<start)continue;
+        const share=r.finish?1:r.progress?r.progress.page/r.progress.total:0;
+        if(!share)continue;
+        const key=[b.guideId,r.start,r.finish,b.length.pages].join("/");
+        if(seen.has(key))continue;
+        seen.add(key);
+        first=Math.min(first,Math.max(from,start));
+        work+=share*b.length.maxHours*(end-Math.max(from,start)+day)/(end-start+day);
+      }
+    }
+    const span=(now-first)/day+1;
+    return span>=7&&work>0?work*7/span:null;
+  }
+  function analyse(y,plan=get(y)){
+    const now=Date.parse(today()),start=Math.max(now,Date.UTC(y,0,1)),end=Date.UTC(+y+1,0,1);
+    const books=journalBooks(),recent=observed(books,now);
+    const pace=plan.speed/100,budget=plan.minutes*plan.days/60;
+    const rate=Math.min(budget*pace,plan.history&&recent?recent:Infinity);
+    const weeks=Math.max(0,(end-start)/day/7);
+    let work=0,total=0;
+    const rows=plan.ids.map(id=>{
+      const length=readingLength(id),logs=books.filter(b=>b.guideId===id&&full(b));
+      const done=logs.some(b=>Object.values(b.record.reads).some(r=>r.finish?.startsWith(y+"-")&&r.finish<=today()));
+      const progress=done?1:+y===thisYear()?Math.max(0,...logs.map(b=>{
+        const r=deskReading(b.record)[1];
+        return ["reading","paused"].includes(b.record.status)&&r.progress?Math.min(.999,r.progress.page/r.progress.total):0;
+      })):0;
+      total+=length.maxHours;
+      const left=length.maxHours*(1-progress);
+      work+=left;
+      const finish=start+Math.max(0,Math.ceil(work*7/rate)-1)*day;
+      return {id,length,done,progress,hours:left/pace,finish};
+    });
+    const count=rows.filter(x=>x.done).length,next=rows.find(x=>!x.done);
+    const needed=weeks?work/weeks/pace:Infinity;
+    const outcome=!rows.length?"Choose a first book":!next?"Path complete":!weeks?"Year ended":
+      work<=rate*weeks?"On track":needed>budget?"Over budget":"Behind at recent pace";
+    const eta=rows.filter(x=>!x.done).at(-1)?.finish;
+    const prediction=!weeks||!next?"":Number.isFinite(eta)&&eta<Date.UTC(10000,0,1)?date(eta):"Beyond forecast range";
+    return {rows,count,next,outcome,prediction,rate,recent,budget,needed,weeks,work:work/pace,total:total/pace,
+      percent:total?Math.floor(100*(total-work)/total+1e-8):0};
+  }
+  async function commit(state,revision){
+    if(readingSaving)throw new Error("Wait for the current save to finish.");
+    readingSaving=true;
+    try{
+      checkDocument("tracker",state);
+      const saved=await trackerRequest("tracker",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,state})});
+      readingSnapshots.set("tracker",saved);
+    }finally{readingSaving=false;}
+  }
+  async function save(y,plan){
+    const {state,revision}=structuredClone(readingSnapshots.get("tracker"));
+    (state.plans??={})[y]=plan;
+    await commit(state,revision);
+  }
+  function home(){
+    const y=selected(),plan=get(y);
+    if(!plan.ids.length)return "";
+    const a=analyse(y,plan);
+    return '<a class="year-strip wrap" href="#/tracker/year/'+y+'"><b>'+y+' reading path ↗</b><span>'+a.count+' / '+a.rows.length+' finished</span>'+
+      '<progress aria-label="Annual workload completed" max="100" value="'+a.percent+'"></progress><span>'+a.percent+'% · '+a.outcome+'</span>'+
+      (a.next?'<span>Next · '+s(title(a.next.id))+'</span>':'')+'</a>';
+  }
+  function refresh(){
+    const strip=document.querySelector(".year-strip");
+    if(strip)strip.outerHTML=home();
+  }
+  function options(query,source,plan){
+    const state=readingSnapshots.get("tracker").state;
+    const list=data.lists[source];
+    const ids=guideIds.filter(id=>!plan.ids.includes(id)&&(source==="all"||source==="owned"&&state.holdings?.[id]?.status==="owned"||
+      source==="future"&&state.books[id]?.status==="future"||list?.ids.includes(id))&&
+      normal(title(id)+" "+works.get(id).author).includes(normal(query))).sort((a,b)=>title(a).localeCompare(title(b)));
+    return ids.map(id=>'<option value="'+s(id)+'">'+s(title(id)+' — '+works.get(id).author+' · '+readingLength(id).maxHours+' h')+'</option>').join("")||'<option value="">No more matches</option>';
+  }
+  function settings(p){
+    return '<form class="year-budget"><label>Minutes per day<input required type="number" min="1" max="1440" name="minutes" value="'+p.minutes+'"></label>'+
+      '<label>Days per week<input type="number" required min="1" max="7" name="days" value="'+p.days+'"></label>'+
+      '<label>Speed vs Atlas (%)<input type="number" required min="25" max="400" name="speed" value="'+p.speed+'"></label>'+
+      '<label><input type="checkbox" name="history" '+(p.history?'checked':'')+'> Use recent pace</label><button class="button outline">Save budget</button></form>';
+  }
+  function results(y,p){
+    const a=analyse(y,p);
+    const measure=(label,value)=>'<div><small>'+label+'</small><strong>'+value+'</strong></div>';
+    return '<div class="year-totals">'+measure(a.outcome,a.count+' / '+a.rows.length+' finished')+
+      measure(a.percent+'% of reading time covered',fmt(a.work)+' h left')+measure('Weekly budget · '+fmt(a.budget)+' h',a.weeks?fmt(a.needed)+' h/wk needed':'Year ended')+
+      measure('Projected finish',a.prediction||'—')+'</div>'+
+      '<progress aria-label="Annual workload completed" max="100" value="'+a.percent+'"></progress>'+
+      '<p class="year-info">'+(a.recent?'Recent pace covers about '+fmt(a.recent)+' Atlas hours per week. '+(p.history&&a.rate<a.budget*p.speed/100?'This limits your forecast.':''):
+      'Log at least seven days of reading with start dates and pages or finishes to estimate your pace.')+
+      (a.weeks&&a.needed>a.budget?' Allow '+Math.ceil(a.needed*60/p.days)+' minutes per reading day or shorten the path.':'')+'</p>'+
+      '<details class="year-method"><summary>How the forecast works</summary><p>Each book uses the slower end of its difficulty-adjusted range. At 100% speed, one Atlas hour takes one hour. At 125%, it takes 48 minutes. The forecast spreads your weekly time evenly and counts from today or 1 January, whichever is later.</p>'+
+      '<p>Recent pace estimates work covered each week from dated readings over up to 90 days, including breaks and partial progress. When enabled we use the lower of this rate and your budget. Only finishes dated in the selected year count. Current pages reduce this year’s workload. Partial club selections stay separate from full books.</p></details>'+
+      '<ol class="year-order">'+a.rows.map((r,i)=>{
+        const id=r.id,difficulty=scoreLabel("difficulty",data.readings[id].difficulty);
+        const eta=r.finish<Date.UTC(10000,0,1)?date(r.finish):"Beyond range";
+        const move=(act,icon,label,disabled=false)=>'<button type="button" data-year-action="'+act+'" aria-label="'+s(label+' '+title(id))+'"'+(disabled?' disabled':'')+'>'+icon+'</button>';
+        return '<li data-year-id="'+id+'"><span>'+(i+1)+'</span><a href="'+book(id)+'">'+thumb(id)+'</a><div>'+href(book(id),title(id))+
+          '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+r.length.pages+' pp</small></div>'+
+          '<div class="year-finish">'+(r.done?'Finished':fmt(r.hours)+' h left'+(r.progress?' · '+Math.floor(r.progress*100)+'%':''))+
+          '<small>'+(!r.done&&a.weeks?'By '+eta:'')+'</small></div><div class="year-move">'+move("up","↑","Move up",!i)+move("down","↓","Move down",i===a.rows.length-1)+move("remove","×","Remove")+'</div></li>';
+      }).join("")+'</ol>';
+  }
+  function view(){
+    const route=Number(location.hash.split("/")[3]);
+    const y=Number.isInteger(route)&&route>=1900&&route<=9998?route:selected(),p=get(y);
+    return '<section class="year-room" data-year="'+y+'"><div class="year-head"><h2>My reading path</h2><select aria-label="Path year" data-year-select>'+yearOptions(y)+'</select></div>'+
+      settings(p)+'<form class="year-add"><select aria-label="Choose from" name="source"><option value="all">All timed books</option><option value="future">Future reading</option><option value="owned">Owned</option>'+
+      Object.entries(data.lists).map(([id,l])=>'<option value="'+s(id)+'">'+s(l.name)+'</option>').join("")+'</select>'+
+      '<input aria-label="Find a path book" name="query" placeholder="Title or author" type="search"><select name="work" aria-label="Book for path">'+options("","all",p)+'</select>'+
+      '<button class="button">Add to path</button></form><p class="year-msg" role="status"></p><div class="year-results">'+results(y,p)+'</div></section>';
+  }
+  function mount(body){
+    const room=body.querySelector(".year-room"),y=+room.dataset.year;
+    const form=room.querySelector(".year-add"),budget=room.querySelector(".year-budget"),msg=room.querySelector(".year-msg");
+    function filter(){
+      form.elements.work.innerHTML=options(form.elements.query.value,form.elements.source.value,get(y));
+    }
+    room.querySelector("[data-year-select]").onchange=e=>location.hash="#/tracker/year/"+e.target.value;
+    form.elements.query.oninput=filter;
+    form.elements.source.onchange=filter;
+    function values(){
+      const f=budget.elements;
+      return {minutes:+f.minutes.value,days:+f.days.value,speed:+f.speed.value,history:f.history.checked,ids:[...get(y).ids]};
+    }
+    const display=p=>room.querySelector(".year-results").innerHTML=results(y,p);
+    budget.oninput=()=>{if(budget.checkValidity()){display(values());msg.textContent="Preview · Save budget to keep these changes.";}};
+    async function change(action,id){
+      if(!budget.reportValidity()||readingSaving)return;
+      const p=values(),i=p.ids.indexOf(id);
+      if(action==="add"){
+        if(!id||i!==-1){msg.textContent="Select another title.";return;}
+        p.ids.push(id);
+      }else if(i>=0){
+        if(action==="remove")p.ids.splice(i,1);
+        else{const j=i+(action==="up"?-1:1);if(p.ids[j])[p.ids[i],p.ids[j]]=[p.ids[j],p.ids[i]];}
+      }
+      try{
+        await save(y,p);
+        if(action==="add")form.elements.query.value="";
+        filter();display(p);
+        msg.textContent=action==="remove"?"Removed from the path. Your reading history is unchanged.":"Path and budget saved.";
+        if(action==="add")form.elements.query.focus({preventScroll:true});
+        if(action==="up"||action==="down")room.querySelector('[data-year-id="'+id+'"] [data-year-action="'+action+'"]')?.focus({preventScroll:true});
+      }catch(err){msg.textContent=err.message;}
+    }
+    form.onsubmit=e=>{e.preventDefault();change("add",form.elements.work.value);};
+    budget.onsubmit=e=>{e.preventDefault();change("budget","");};
+    room.onclick=e=>{
+      const btn=e.target.closest("[data-year-action]");
+      if(btn)change(btn.dataset.yearAction,btn.closest("li").dataset.yearId);
+    };
+  }
+  return {analyse,get,selected,yearOptions,save,commit,home,refresh,view,mount};
+})();
+
+/* A separate button layer keeps cover links, carousel buttons and list rows intact. */
+const coverBacks=(()=>{
+  let dialog,layer,session,frame=0,until=0;
+  const visible=new Map();
+  const bookFor=id=>works.get(id)||readingSnapshots.get("tracker")?.state.holdings?.[id]||readingSnapshots.get("tracker")?.state.future?.[id];
+  const control=el=>el.closest(".satellite,.orbit-strip button");
+  const inMotion=()=>!matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function schedule(ms=0){
+    until=Math.max(until,performance.now()+ms);
+    if(!frame)frame=requestAnimationFrame(position);
+  }
+  function position(){
+    frame=0;
+    if(dialog.open)return;
+    const changes=[];
+    for(const [el,btn] of visible){
+      if(!el.isConnected){btn.remove();visible.delete(el);continue;}
+      const r=el.getBoundingClientRect();
+      let w=r.width,h=r.height;
+      if(el.naturalWidth&&getComputedStyle(el).objectFit==="contain"){
+        const scale=Math.min(w/el.naturalWidth,h/el.naturalHeight);
+        w=el.naturalWidth*scale;h=el.naturalHeight*scale;
+      }
+      const right=r.left+(r.width+w)/2,top=r.top+(r.height-h)/2;
+      const small=w<80,size=w<38?18:small?22:29;
+      const offset=small?size*.28:size/2+5,left=right-w;
+      let show=false,x=0,y=0;
+      const cluster=el.closest(".collection-art");
+      const places=[[right-offset,top+offset],[left+offset,top+offset],[right-offset,top+h-offset],[left+offset,top+h-offset]];
+      if(cluster){
+        const index=Array.from(cluster.children).indexOf(el);
+        places.unshift([index===0?left+7:index===1?left+w/2:right-7,top+10]);
+      }
+      for(const [cx,cy] of places){
+        if(w<=8||h<=12||cx<=0||cy<=0||cx>=innerWidth||cy>=innerHeight)continue;
+        const hit=document.elementsFromPoint(cx,cy).find(n=>!layer.contains(n));
+        if(!hit||!(hit===el||el.contains(hit)||hit===el.parentElement||hit.contains(el)&&hit!==main&&hit!==document.body))continue;
+        x=cx-size/2;y=cy-size/2;
+        show=true;
+        break;
+      }
+      changes.push([btn,show,x,y,size,small,el]);
+    }
+    for(const [btn,show,x,y,size,small,el] of changes){
+      btn.hidden=!show;
+      if(!show)continue;
+      btn.style.cssText="left:"+Math.max(0,Math.min(innerWidth-size,x))+"px;top:"+Math.max(0,y)+"px;--dot:"+size+"px";
+      btn.classList.toggle("tiny",small);
+      btn.classList.toggle("hot",el.matches(":hover")||!!el.closest(".raised,:focus-visible,.card:hover,.pick-art:hover,.plinth:hover"));
+    }
+    if(performance.now()<until)schedule();
+  }
+  function enter(el){
+    const id=el.dataset.jacket,work=bookFor(id);
+    if(!work||visible.has(el))return;
+    const b=document.createElement("button");
+    b.type="button";b.className="jacket-dots";b.dataset.coverOptions=id;
+    b.setAttribute("aria-label","Book options for "+work.title);
+    b.setAttribute("aria-haspopup","dialog");
+    b.title="Turn over · "+work.title;
+    b.textContent="•••";b.hidden=true;
+    b.onclick=()=>open(el);
+    b.onpointerleave=event=>{
+      const c=control(el);
+      if(c&&!c.contains(event.relatedTarget instanceof Node?event.relatedTarget:null))clearPreview(c.closest(".cosmos"));
+      schedule(440);
+    };
+    visible.set(el,b);
+    layer.append(b);
+  }
+  function start(){
+    if(!localTracker)return;
+    layer=document.createElement("div");
+    layer.className="jacket-layer";
+    dialog=document.createElement("dialog");
+    dialog.className="back-page";
+    dialog.setAttribute("aria-labelledby","back-title");
+    document.body.append(layer,dialog);
+    const observer=new IntersectionObserver(entries=>{
+      for(const row of entries){
+        if(row.isIntersecting&&row.target.isConnected)enter(row.target);
+        else{visible.get(row.target)?.remove();visible.delete(row.target);}
+      }
+      schedule();
+    });
+    function observe(node,add){
+      if(node.nodeType!==1)return;
+      const images=node.matches("[data-jacket]")?[node]:node.querySelectorAll("[data-jacket]");
+      for(const el of images){
+        if(add)observer.observe(el);
+        else{observer.unobserve(el);visible.get(el)?.remove();visible.delete(el);}
+      }
+    }
+    observe(main,true);
+    new MutationObserver(rows=>{
+      for(const r of rows){
+        for(const n of r.removedNodes)observe(n,false);
+        for(const n of r.addedNodes)observe(n,true);
+      }
+      schedule(100);
+    }).observe(main,{subtree:true,childList:true});
+    new ResizeObserver(()=>schedule()).observe(main);
+    for(const type of ["scroll","resize","load","toggle","focusin","focusout","pointerover","pointerout","transitionrun","animationstart"])
+      window.addEventListener(type,e=>schedule(["pointerover","pointerout","transitionrun","animationstart"].includes(e.type)?480:0),{capture:true,passive:true});
+    document.addEventListener("keydown",e=>{
+      if(dialog.open||!(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"))return;
+      const el=e.target.querySelector?.("[data-jacket]");
+      if(el){e.preventDefault();open(el);}
+    });
+    dialog.addEventListener("close",()=>{schedule(500);session=null;});
+    dialog.addEventListener("click",e=>{
+      if(e.target.closest("[data-flip-close]")||e.target===dialog&&!dialog.querySelector("form").contains(e.target))dialog.close();
+      if(e.target.closest("a"))dialog.close();
+    });
+    window.addEventListener("hashchange",()=>{if(dialog.open)dialog.close();});
+    dialog.addEventListener("change",e=>{
+      const f=dialog.querySelector("form");
+      if(e.target.name==="list")f.querySelector(".new-list-name").hidden=e.target.value!=="new";
+      if(e.target.name==="status"){
+        f.querySelector(".back-finish").hidden=e.target.value!=="finished";
+        if(e.target.value==="finished"&&!f.elements.finish.value)f.elements.finish.value=localDate();
+      }
+    });
+    dialog.addEventListener("submit",apply);
+  }
+  function flip(el){
+    if(!inMotion())return;
+    const a=el.getBoundingClientRect(),b=dialog.getBoundingClientRect();
+    const transform="translate("+(a.left+a.width/2-b.left-b.width/2)+"px,"+(a.top+a.height/2-b.top-b.height/2)+"px) scale("+a.width/b.width+","+a.height/b.height+")";
+    const timing={duration:440,easing:"cubic-bezier(.2,.65,.25,1)"};
+    const front=document.createElement("div");
+    front.className="flip-front";
+    front.append(el.cloneNode(true));
+    dialog.append(front);
+    const motion=dialog.animate([{transform:transform+" perspective(1100px) rotateY(0deg)"},
+      {transform:"translate(0,0) scale(1) perspective(1100px) rotateY(90deg)",offset:.52},
+      {transform:"perspective(1100px) rotateY(0deg)"}],timing);
+    front.animate([{opacity:1},{opacity:1,offset:.515},{opacity:0,offset:.52},{opacity:0}],timing);
+    motion.finished.catch(()=>{}).finally(()=>front.remove());
+  }
+  function open(el){
+    if(dialog.open)return;
+    const id=el.dataset.jacket,work=bookFor(id),manual=!works.has(id);
+    if(!work||!readingSnapshots.has("tracker"))return;
+
+    const state=readingSnapshots.get("tracker").state;
+    const record=state.books[id],status=record?.status||"unread",hold=state.holdings?.[id]?.status||"";
+    const recent=Object.values(record?.reads||{}).at(-1);
+    const clubs=!manual&&readingSnapshots.has("club")?clubEntries(id):[];
+    const held=manual?["owned","buy"]:Object.keys(holdingLabels);
+    const lists=Object.entries(customSnapshot?.state||{}),y=yearPath.selected();
+    session={id,manual,record,status,hold,clubs,work,revision:readingSnapshots.get("tracker").revision};
+    const option=(value,label,on)=>'<option value="'+s(value)+'"'+(on?" selected":"")+'>'+s(label)+'</option>';
+    dialog.innerHTML='<form class="back-face"><div class="back-heading"><div><small>PERSONAL LIBRARY</small><h2 id="back-title">'+s(work.title)+'</h2><p>'+s(work.author)+'</p></div>'+
+      '<button type="button" aria-label="Close book options" data-flip-close>×</button></div>'+
+      '<div class="back-fields"><label>Ownership<select name="holding">'+held.map(k=>option(k,holdingLabels[k],hold===k)).join("")+'</select></label>'+
+      (manual?'<label>Future reading<select name="future">'+option("yes","To read",!!state.future[id])+option("no","Off list",!state.future[id])+'</select></label>':
+      '<label>Personal status<select name="status">'+statusOptions(status)+'</select></label>'+
+      '<label class="back-finish"'+(status!=="finished"?" hidden":"")+'>Finished on<input type="date" name="finish" value="'+s(status==="finished"?recent?.finish:localDate())+'"></label>'+
+      '<label>Rating<select name="rating"><option value="">Unrated</option>'+Array.from({length:41},(_,i)=>option((i+10)/10,((i+10)/10).toFixed(1)+" / 5",recent?.rating===(i+10)/10)).join("")+'</select></label>'+
+      clubs.map(({id,year})=>'<label>WC '+year.slice(2)+' status<select name="wc-'+id+'">'+statusOptions(readingSnapshots.get("club").state.books[id]?.status||"unread")+'</select></label>').join(""))+
+      '</div>'+
+      (!manual&&readingLength(id)?'<label>Add to year path<select name="year"><option value="">Choose year…</option>'+yearPath.yearOptions(y).replace(" selected","")+'</select></label>':'')+
+      (customSnapshot?'<label>Add to list<select name="list"><option value="">Choose a list…</option><option value="new">＋ Create list</option>'+
+        lists.map(([key,l])=>option(key,l.name+(l.ids.includes(id)?" · Added":""),false)).join("")+'</select></label>'+
+        '<label class="new-list-name" hidden>List name<input name="newName" maxlength="80"></label>':'')+
+      (!manual?'<label>Quick journal note<textarea name="note" rows="2" maxlength="24000" placeholder="Optional · saved with today’s date"></textarea></label>':'')+
+      '<p class="back-message" role="status"></p><div class="back-footer">'+(!manual?href(book(id),"Open book ↗","text-link"):'')+
+      '<button class="button" type="submit">Save changes</button></div></form>';
+    dialog.showModal();
+    dialog.scrollTop=0;
+    flip(el);
+  }
+  function changeStatus(state,id,status,rating,finish){
+    const record=state.books[id]??=emptyBook(),old=record.status;
+    const last=Object.values(record.reads).at(-1);
+    const fresh=status!==old&&["reading","finished"].includes(status)&&(!last||last.completed||last.finish);
+    const rated=rating!==undefined&&rating!==(last?.rating??null);
+    if(fresh||rated||status==="finished"&&finish!==undefined){
+      let r=last;
+      if(fresh||!r){
+        r={start:status==="reading"?localDate():"",finish:"",rating:null,completed:false};
+        record.reads[newId()]=r;
+      }
+      if(rated)r.rating=rating;
+      if(status==="finished"){
+        r.completed=true;
+        r.finish=finish??localDate();
+        if(r.start&&r.finish&&r.finish<r.start)throw new Error("Finish date must be on or after the start date.");
+      }
+    }
+    record.status=status;
+  }
+  async function apply(e){
+    e.preventDefault();
+    const form=e.target,out=form.querySelector(".back-message"),fields=new FormData(form);
+    if(readingSaving){out.textContent="Wait for the current save to finish.";return;}
+    const {id,manual,status,hold,clubs,work,record,revision}=session;
+    const current=readingSnapshots.get("tracker");
+    if(revision!==current.revision){out.textContent="This record changed. Reopen the cover.";return;}
+    const tracker=structuredClone(current),state=tracker.state,updates={};
+    const submit=form.querySelector("[type=submit]");
+    submit.disabled=true;
+    readingSaving=true;
+    try{
+      const h=fields.get("holding"),note=fields.get("note")?.trim();
+      if(h!==hold){
+        state.holdings??={};
+        if(h)state.holdings[id]=manual?{...work,status:h}:{status:h};
+        else delete state.holdings[id];
+      }
+      if(manual){
+        if(fields.get("future")==="yes")state.future[id]={title:work.title,author:work.author};
+        else delete state.future[id];
+      }else{
+        const next=fields.get("status"),rating=fields.get("rating")?Number(fields.get("rating")):null;
+        const last=Object.values(record?.reads||{}).at(-1);
+        if(next!==status||rating!==(last?.rating??null)||next==="finished"&&fields.get("finish")!==(last?.finish||""))
+          changeStatus(state,id,next,rating,fields.get("finish"));
+        if(note)(state.books[id]??=emptyBook()).journal[newId()]={date:localDate(),text:note};
+        for(const entry of clubs){
+          const club=readingSnapshots.get("club"),wc=fields.get("wc-"+entry.id);
+          if(wc!==(club.state.books[entry.id]?.status||"unread")){
+            updates.club??=structuredClone(club);
+            changeStatus(updates.club.state,entry.id,wc,undefined,wc==="finished"?localDate():undefined);
+          }
+        }
+        const year=fields.get("year");
+        if(year){
+          const p=(state.plans??={})[year]??=yearPath.get(year);
+          if(!p.ids.includes(id))p.ids.push(id);
+        }
+      }
+      const key=fields.get("list");
+      if(key){
+        const lists=structuredClone(customSnapshot);
+        let list=lists.state[key];
+        if(key==="new"){
+          const name=fields.get("newName").trim();
+          if(!name||Object.values(data.lists).some(l=>normal(l.name)===normal(name)))throw new Error("Enter a new, unique list name.");
+          list=lists.state[newId()]={name,ids:[],pending:[]};
+        }
+        if(manual){
+          const line=[work.title,work.author].filter(Boolean).join(" | ");
+          if(!list.pending.includes(line))list.pending.push(line);
+        }else if(!list.ids.includes(id))list.ids.push(id);
+        updates.lists=lists;
+      }
+      if(JSON.stringify(state)!==JSON.stringify(current.state))updates.tracker=tracker;
+      const keys=Object.keys(updates);
+      for(const k of keys)checkDocument(k,updates[k].state);
+      if(keys.length){
+        const saved=browserStorage?await browserRecords(keys,updates):await saveProjectArchive(updates);
+        if(saved.lists)useLists(saved.lists);
+        for(const k of ["tracker","club"])if(saved[k])readingSnapshots.set(k,saved[k]);
+        if(form.isConnected)refresh(id,saved);
+      }
+      dialog.close();
+    }catch(error){out.textContent=error.message||"Unable to save. Reload to try again.";}
+    finally{readingSaving=false;submit.disabled=false;}
+  }
+  function refresh(id,saved){
+    refreshMarks();refreshBadges();
+    for(const el of main.querySelectorAll(".cosmos")){
+      const k=el.dataset.centre;
+      el.querySelector(".orbit-marks").innerHTML=coverMark(k)+quickFuture(k);
+      clearPreview(el);
+    }
+    if(!active){
+      const orbit=main.querySelector(".discover");
+      const old=main.querySelector(".reading-desk");
+      const drafts=Array.from(old?.querySelectorAll(".desk-edit[open] form")||[]).map(f=>[f.closest("article").dataset.work,new FormData(f)]);
+      old?.remove();
+      main.querySelector(".year-strip")?.remove();
+      main.querySelector(".landing-shelf")?.remove();
+      main.querySelector(".memory-home")?.remove();
+      const desk=readingDesk();
+      orbit.insertAdjacentHTML("beforebegin",yearPath.home()+(desk||shelfLanding()));
+      orbit.insertAdjacentHTML("afterend",(desk?shelfLanding():"")+literaryMemory.home());
+      for(const [work,fields] of drafts){
+        const article=Array.from(main.querySelectorAll(".desk-row")).find(x=>x.dataset.work===work);
+        if(article){
+          article.querySelector("details").open=true;
+          for(const [k,v] of fields)article.querySelector("form").elements[k].value=v;
+        }
+      }
+    }
+    for(const panel of main.querySelectorAll("[data-tracker-tab],#book-log[open] .tracker-body,.club-log [data-tracker-scope=club]")){
+      if(panel.closest("#book-log,.club-log")&&(!saved[trackerScope(panel)]||panel.closest("[data-work]").dataset.work!==id&&trackerScope(panel)==="tracker"))continue;
+      if(panel.dataset.trackerTab==="year"&&!saved.tracker?.state.plans)continue;
+      const drafts=Array.from(panel.querySelectorAll("input,textarea,select")).filter(n=>n.matches("textarea,input:not([type=file],[type=hidden],[type=checkbox])")&&n.value!==n.defaultValue)
+        .map(n=>[n.form?.dataset.item,n.name,n.value,n.form?.dataset.readingAction]);
+      fillTracker(panel);
+      for(const [key,name,value,action] of drafts){
+        const target=Array.from(panel.querySelectorAll("form")).find(f=>f.dataset.item===key&&f.dataset.readingAction===action&&f.elements.namedItem(name));
+        if(target)target.elements.namedItem(name).value=value;
+      }
+    }
+    if(saved.club){
+      const club=main.querySelector("[data-club-year]");
+      if(club)updateClub(club,saved.club.state.books);
+    }
+    if(saved.lists){
+      for(const tag of main.querySelectorAll("[data-tag-work]"))tag.outerHTML=tagsFor(works.get(tag.dataset.tagWork));
+      if(active==="lists"&&!location.hash.split("/")[2])main.innerHTML=listDirectory();
+    }
+  }
+  return {start};
 })();

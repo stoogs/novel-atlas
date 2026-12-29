@@ -169,16 +169,16 @@ let unmountArt=()=>{};
 
 function thumb(id) {
   const art = data.covers[id];
-  return art ? '<img class="record-art" src="'+art.asset+'" alt="" loading="lazy">' : "";
+  return art ? '<img data-jacket="'+s(id)+'" class="record-art" src="'+art.asset+'" alt="" loading="lazy">' : "";
 }
 
 function folio(id, extra="") {
   const work = works.get(id);
   const cover = data.covers[id];
   if (cover?.url || cover?.source) {
-    return '<div class="folio illustrated historical '+extra+'" aria-hidden="true"><img src="./'+cover.asset+'" alt="" loading="lazy" decoding="async"></div>';
+    return '<div class="folio illustrated historical '+extra+'" aria-hidden="true"><img data-jacket="'+s(id)+'" src="./'+cover.asset+'" alt="" loading="lazy" decoding="async"></div>';
   }
-  const art = cover ? '<img src="./'+cover.asset+'" alt="" loading="lazy" decoding="async">' : "";
+  const art = cover ? '<img data-jacket="'+s(id)+'" src="./'+cover.asset+'" alt="" loading="lazy" decoding="async">' : "";
   return '<div class="folio '+extra+(cover?.source ? " illustrated historical" : cover ? " illustrated" : "")+'" style="--cloth:'+colour(id)+'" aria-hidden="true">'+art+
     '<span class="ornament">✧</span><b>'+s(work.title)+'</b><span class="folio-by">'+s(work.author)+'</span></div>';
 }
@@ -227,7 +227,7 @@ function shelfLanding(){
     href("#/tracker/shelf","Manage shelf ↗","text-link")+'</div><div class="shelf-reel">'+owned.map(([id,item])=>{
       const w=works.get(id);
       return '<a href="'+(w?book(id):"#/tracker/shelf")+'">'+coverMark(id)+
-        (w?folio(id):'<div class="manual-spine">'+s(item.title)+'</div>')+'<span>'+s(w?.title||item.title)+'</span></a>';
+        (w?folio(id):'<div class="manual-spine" data-jacket="'+s(id)+'">'+s(item.title)+'</div>')+'<span>'+s(w?.title||item.title)+'</span></a>';
     }).join("")+'</div></section>';
 }
 function discoveryTiles(items,filtered=false,canShuffle=true){
@@ -246,7 +246,7 @@ function home(){
   const scene=orbitMarkup(picks,"Discover",true);
   const trail=trails.get(orbitKey("Discover"));
   const desk=localTracker?readingDesk():"";
-  return (desk||shelfLanding())+scene+(desk?shelfLanding():"")+literaryMemory.home()+'<section class="wrap selection">'+homeSelection(lensView(centre(trail),trail))+'</section>'+footer();
+  return (localTracker?yearPath.home():"")+(desk||shelfLanding())+scene+(desk?shelfLanding():"")+literaryMemory.home()+'<section class="wrap selection">'+homeSelection(lensView(centre(trail),trail))+'</section>'+footer();
 }
 
 function facet([id,label]){
@@ -514,6 +514,7 @@ function authorRoom(id,filter){
 function pathsRoom(){
   return '<section class="wrap profile paths">'+pageHead("Reading paths","Find your next book",
     "Compare difficulty, effort and depth. Full-book times use a conservative pace and a named reference edition.")+
+    (localTracker?href("#/tracker/year","Build my yearly path →","button annual-link"):"")+
     '<div class="paths-grid">'+data.readingPaths.map(path=>'<article id="path-'+path.id+'"><h2>'+s(path.name)+'</h2>'+
       '<p>'+s(path.intro)+'</p>'+orbitOption(path.stops.map(x=>x.id),path.name)+'<ol>'+path.stops.map(stop=>'<li>'+thumb(stop.id)+href(book(stop.id),title(stop.id))+
       '<p>'+s(stop.note)+'</p>'+readingProfile(stop.id)+'</li>').join("")+'</ol></article>').join("")+'</div>'+
@@ -1080,6 +1081,7 @@ function previewBook(event){
   }
   const el=button.closest(".cosmos");
   if(el.querySelector(".blend-panel:not([hidden])"))return;
+  if(event.relatedTarget?.matches?.(".jacket-dots"))return;
   if(event.type==="focusout"||event.type==="pointerout"){clearPreview(el);return;}
   if(event.pointerType==="touch" || (event.type==="focusin" && !button.matches(":focus-visible")))return;
   if(el.dataset.previewId && el.dataset.previewId===button.dataset.previewBook)return;

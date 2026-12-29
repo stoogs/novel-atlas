@@ -37,6 +37,12 @@ Choose **Reading** in a personal or club log to put a book above the homepage co
 
 **Tracker → Literary memory** computes a review by year, monthly activity and recurring journal words and #tags in your browser. The annual total counts a book once across both logs. Only dated finishes are included. Your home page can display private journal excerpts, so sign out when you finish on a shared device.
 
+## Year paths and book covers
+
+Choose **Tracker → Year path** to arrange timed books in order and set your weekly commitment and speed. The forecast uses the slower guide estimate and can cap the projection at your recent reading pace. The homepage shows the current path or next planned year. Dated finishes update the book count and current pages contribute to weighted progress. Ordered paths and their budgets are included in Markdown exports.
+
+Choose **•••** on a jacket to turn it over. On desktop hover over small covers to reveal the dots. Edit your shelf, reading status, WC status, rating and notes, or add to a list or year. Use **Save changes**. Changes are sealed with your existing account records. Reload the other device before continuing there.
+
 ## Privacy and recovery
 
 - Use a separate account for each reader. Anyone using the same credentials can see and edit that reader’s shelf.

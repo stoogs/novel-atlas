@@ -92,8 +92,18 @@ function checkDocument(scope, state) {
   }
   const known = scope==="club" ? clubKeys() : works;
   check(object(state));
-  fields(state,["schema","books","future",...(scope==="tracker" && Object.hasOwn(state,"holdings") ? ["holdings"] : [])]);
+  fields(state,["schema","books","future",...(scope==="tracker"?["holdings","plans"].filter(k=>Object.hasOwn(state,k)):[])]);
   check(state.schema===1 && object(state.books));
+  if(Object.hasOwn(state,"plans")){
+    check(object(state.plans));
+    for(const [year,p] of Object.entries(state.plans)){
+      check(/^\d{4}$/.test(year)&&+year>=1900&&+year<=9998);
+      fields(p,["minutes","days","speed","history","ids"]);
+      check(Number.isInteger(p.minutes)&&p.minutes>=1&&p.minutes<=1440&&Number.isInteger(p.days)&&p.days>=1&&p.days<=7);
+      check(Number.isInteger(p.speed)&&p.speed>=25&&p.speed<=400&&typeof p.history==="boolean");
+      check(Array.isArray(p.ids)&&new Set(p.ids).size===p.ids.length&&p.ids.every(id=>known.has(id)&&readingLength(id)));
+    }
+  }
   for (const [id,record] of Object.entries(state.books)) {
     check(known.has(id));
     fields(record,["status","reads","journal"]);
