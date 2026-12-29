@@ -1629,3 +1629,21 @@ h3{font-size:1.35rem}
  .archive-bar>div:first-child{flex:1 0 100%}
  .tracker-body .archive-bar>.button{flex:1;padding:9px 3px;font-size:.75rem}
 }
+
+.weekly-status,.weekly-plan,.backup-prompt{font:400 .82rem/1.48 var(--sans);color:#e8e4f8;overflow-wrap:anywhere}
+.weekly-status{margin:6px 0 2px}
+.backup-line,.backup-feedback{color:var(--mint)}
+.weekly-plan summary,.weekly-action,.backup-prompt a{cursor:pointer;color:#d4beff;font-weight:600}
+.weekly-plan summary{width:fit-content;padding:3px 0}
+.weekly-options{max-width:48ch;padding:5px 0}
+.tracker-body .weekly-options label{display:flex;flex-direction:row;align-items:center;gap:7px;color:inherit;letter-spacing:normal;font:inherit;text-transform:none;cursor:pointer}
+.tracker-body .weekly-options input[type=checkbox]{width:16px;height:16px;min-height:16px;accent-color:#9c85ee;margin:0}
+.weekly-options small{margin:5px 0}
+.weekly-action,.backup-prompt a{font:600 .82rem/1.4 var(--sans);display:inline-block;padding:5px 0;margin-right:10px;border:none;background:none;text-decoration:underline;text-underline-offset:3px}
+.weekly-action:hover,.backup-prompt a:hover{color:var(--mint)}
+.backup-due{font-weight:600;color:#ffaeae}
+.backup-prompt{position:fixed;right:16px;bottom:max(15px,env(safe-area-inset-bottom));width:min(340px,100% - 32px);padding:14px 18px 10px;z-index:88;border:1px solid #aa97ea77;background:#19162b;border-radius:14px;box-shadow:0 6px 32px #0006}
+.backup-prompt strong,.backup-prompt span{display:block}
+.backup-prompt strong{font:400 1.18rem/1.2 var(--serif);margin-bottom:5px}
+.backup-prompt a{color:var(--mint)}
+.top nav a.weekly-dot{box-shadow:inset 0 -2px 0 var(--mint)}

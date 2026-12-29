@@ -12,6 +12,7 @@ from django.http import FileResponse, Http404, JsonResponse, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import render, redirect
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.views.decorators.http import require_http_methods, require_POST
 from .models import Invitation, Record, ReaderSalt
 
@@ -79,7 +80,8 @@ def access(request,joining=False):
 
 @login_required
 def atlas(request):
-    return render(request,'reader.html',{'vault':request.session.get('vault',''),'token':get_token(request)})
+    backup=salted_hmac("atlas-weekly",request.user.readersalt.salt).hexdigest()
+    return render(request,'reader.html',{'backup':backup,'vault':request.session.get('vault',''),'token':get_token(request)})
 
 @login_required
 @require_http_methods(['GET','POST'])

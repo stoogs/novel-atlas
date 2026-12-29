@@ -122,10 +122,23 @@ with tempfile.TemporaryDirectory() as temp,sync_playwright() as pw:
         assert export_journal(p,'copy.md').read_bytes()==file.read_bytes()
         assert note.encode() not in db.read_bytes()
         print('PASS explicit Markdown transfer, encrypted restore and idempotent second import')
+        phone.locator('[data-weekly=confirm]').click()
+        expect(phone.locator('.backup-line')).to_contain_text('Confirmed by you')
         phone.goto(url+'/account/')
         phone.get_by_role('button',name='Sign out').click()
         expect(phone.locator('[name=username]')).to_be_visible()
         assert phone.request.get(url+'/api/records/?scope=tracker').status==401
+        sign(phone,'owner')
+        phone.goto(url+'/#/tracker/all')
+        expect(phone.locator('.backup-line')).to_contain_text('No confirmed backup')
+        expect(phone.locator('[data-weekly=confirm]')).to_have_count(0)
+        phone.goto(url+'/account/')
+        phone.get_by_role('button',name='Sign out').click()
+        expect(phone.locator('[name=username]')).to_be_visible()
+        sign(phone,'visitor')
+        phone.goto(url+'/#/tracker/all')
+        expect(phone.locator('.backup-line')).to_contain_text('Confirmed by you')
+        print('PASS same-browser backup history isolated by account and persistent across sign-in')
         assert not errors,errors
         print('PASS sign out invalidates session, no browser errors')
     finally:

@@ -963,8 +963,14 @@ const readingArchive=(()=>{
     }
     return parse(source);
   }
+  async function prepare(){
+    const {document:records}=await snapshot();
+    const markdown=format(records);
+    parse(markdown);
+    return {markdown,records};
+  }
   function controls(){
-    return '<div class="archive-bar"><div><strong>Reading backup</strong><small>All saved books, journals, lists and filters. Keep this readable file private.</small></div>'+
+    return '<div class="archive-bar"><div><strong>Reading backup</strong><small>All saved books, journals, lists and filters. Keep this readable file private.</small>'+weeklyBackup.controls()+'</div>'+
       '<button type="button" class="button" data-tracker-export>Export Markdown ↓</button>'+
       '<button type="button" class="button outline" data-archive-choose>Import Markdown ↑</button>'+
       '<input type="file" aria-label="Backup file" accept=".md,.markdown,text/markdown,.json" hidden data-archive-file>'+
@@ -1002,7 +1008,7 @@ const readingArchive=(()=>{
   });
   document.addEventListener("click",async event=>{
     const button=event.target.closest(".archive-bar button");
-    if(!button)return;
+    if(!button||button.hasAttribute("data-weekly"))return;
     const body=button.closest(".tracker-body"),box=preview(body);
     const notice=body.querySelector(".tracker-notice");
     if(readingSaving){notice.textContent="Wait for the current save to finish.";return;}
@@ -1014,9 +1020,7 @@ const readingArchive=(()=>{
     button.disabled=true;
     try{
       if(button.hasAttribute("data-tracker-export")){
-        const {document:records}=await snapshot();
-        const markdown=format(records);
-        parse(markdown);
+        const {markdown,records}=await prepare();
         const file=new Blob([markdown],{type:"text/markdown;charset=utf-8"});
         const url=URL.createObjectURL(file);
         const a=document.createElement("a");
@@ -1024,6 +1028,7 @@ const readingArchive=(()=>{
         a.download="Novel-Atlas-Journal-"+localDate()+".md";
         a.click();
         setTimeout(()=>URL.revokeObjectURL(url),2000);
+        if(file.size<=64*1024*1024)await weeklyBackup.downloaded();
         notice.textContent=file.size>64*1024*1024?"Markdown prepared. This file exceeds the 64 MB import limit. Keep the original data.":"Markdown prepared. "+summary(records);
       }else if(pending.has(body)){
         const message=await restore(pending.get(body));
@@ -1037,5 +1042,182 @@ const readingArchive=(()=>{
     }catch(error){notice.textContent=error.message||"Backup unavailable. Reload and try again.";}
     finally{readingSaving=false;button.disabled=false;}
   });
-  return {controls,format,parse};
+  return {controls,format,parse,prepare};
+})();
+
+/* Backup preferences are device-local. The folder grant never travels with the journal. */
+const weeklyBackup=(()=>{
+  const day=86400000, week=7*day;
+  const folders=typeof window.showDirectoryPicker==="function"&&!!navigator.locks;
+  const fresh=()=>({since:Date.now(),remind:true,last:0,download:0,snooze:0});
+  let state=fresh(), key, unavailable=false, busy=false, feedback="";
+  const dueAt=()=> (state.last||state.since)+week;
+  const when=ms=>new Date(ms).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+  const pending=()=>state.download>state.last;
+  function hasRecords(){
+    const any=x=>Object.keys(x||{}).length>0;
+    return [...readingSnapshots.values()].some(({state:r})=>any(r.books)||any(r.future)||any(r.holdings))||
+      any(customSnapshot?.state)||favouriteState().items.length>0;
+  }
+  function due(){
+    return Date.now()>=dueAt()&&hasRecords();
+  }
+  // Patch the latest record in a transaction so another tab's settings survive.
+  function access(patch){
+    return new Promise((resolve,reject)=>{
+      const req=indexedDB.open("novel-atlas-backups-v1",1);
+      req.onupgradeneeded=()=>req.result.createObjectStore("plans");
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{
+        const db=req.result;
+        const tx=db.transaction("plans","readwrite"),store=tx.objectStore("plans");
+        const get=store.get(key);
+        let value;
+        get.onsuccess=()=>{
+          value=get.result||fresh();
+          if(patch&&(!patch.last||patch.last>=value.last))Object.assign(value,patch);
+          if(patch||!get.result)store.put(value,key);
+        };
+        tx.oncomplete=()=>resolve(value);
+        tx.onabort=()=>reject(tx.error);
+        db.close();
+      };
+    });
+  }
+  async function update(patch){
+    try{
+      state=await access(patch);
+      unavailable=false;
+      return true;
+    }catch{
+      unavailable=true;
+      if(patch&&!patch.folder)Object.assign(state,patch);
+      return false;
+    }
+  }
+  function action(id,label){
+    return '<button type="button" class="weekly-action" data-weekly="'+id+'"'+(busy?' disabled':'')+'>'+label+'</button>';
+  }
+  function status(){
+    const last=state.last?'Last backup · '+when(state.last)+(state.manual?' · Confirmed by you':' · Saved to folder'):'No confirmed backup in this browser';
+    return '<div class="backup-line">'+last+'</div>'+
+      (pending()?'<div class="backup-pending">Download requested · '+when(state.download)+'<br>Check that the file arrived. '+action("confirm","I saved it")+' '+action("dismiss","File missing")+'</div>':'')+
+      (state.issue?'<div class="backup-due">Automatic backup paused. Choose the folder again or export manually.</div>':
+        due()?'<div class="backup-due">Weekly backup due</div>':'')+
+      (unavailable?'<div class="backup-due">This browser can’t remember backup settings. Keep a manual copy.</div>':'')+
+      (feedback?'<div class="backup-feedback">'+s(feedback)+'</div>':'');
+  }
+  function plan(){
+    const detail=state.folder?'Automatic backups '+(state.issue?'paused':'on'):'Weekly reminders '+(state.remind?'on':'off');
+    const next=state.folder||state.remind?Math.max(dueAt(),state.folder?0:state.snooze):0;
+    return '<summary>'+detail+' · Settings</summary><div class="weekly-options">'+
+      '<label><input type="checkbox" data-weekly-remind '+(state.remind?'checked ':'')+(busy?'disabled':'')+'> Remind me in Atlas every seven days</label>'+
+      '<small>These settings and dates apply in this browser. '+(next>Date.now()?'Next check due '+when(next)+'.':'')+'</small>'+
+      (folders&&!unavailable?'<small>Choose a private, dedicated folder. Atlas writes an unencrypted Markdown copy now and every seven days while open, or next time you visit. Older copies stay in the folder.</small>'+
+        (state.folder?'<small>Folder · '+s(state.folder.name)+'</small>'+action("stop","Stop automatic backups")+' ':'')+
+        action("choose",state.folder?"Choose folder again":"Choose backup folder"):
+        '<small>Automatic folder backups are unavailable here. Use Export Markdown and confirm the download.</small>'+
+        (state.folder?action("stop","Stop automatic backups"):""))+'</div>';
+  }
+  function controls(){
+    return '<div class="weekly-status" role="status">'+status()+'</div><details class="weekly-plan">'+plan()+'</details>';
+  }
+  function paint(){
+    const statusBox=document.querySelector(".weekly-status"),settings=document.querySelector(".weekly-plan");
+    if(statusBox&&settings){
+      const a=status(), b=plan();
+      if(statusBox.innerHTML!==a)statusBox.innerHTML=a;
+      if(settings.innerHTML!==b)settings.innerHTML=b;
+    }
+    const show=due()&&state.remind&&Date.now()>=state.snooze;
+    const nav=document.querySelector('.top a[href="#/tracker"]');
+    nav?.classList.toggle("weekly-dot",!!show);
+    let box=document.querySelector(".backup-prompt");
+    if(!show||statusBox||location.hash.startsWith("#/tracker")){box?.remove();return;}
+    if(!box){
+      box=document.createElement("aside");
+      box.className="backup-prompt";
+      box.setAttribute("aria-label","Journal backup reminder");
+      document.body.append(box);
+    }
+    box.innerHTML='<strong>'+(state.issue?'Check your backup folder':'Time to back up your journal')+'</strong>'+
+      '<span>'+(state.last?'Last backup · '+when(state.last):'Keep a private Markdown copy of your reading.')+'</span>'+
+      '<a href="#/tracker/all">Open backups →</a> '+action("later","Remind me tomorrow");
+  }
+  async function save(folder){
+    if(await folder.queryPermission({mode:"readwrite"})!=="granted")throw new Error("Permission needed");
+    const {markdown}=await readingArchive.prepare();
+    if(new Blob([markdown]).size>64*1024*1024)throw new Error("Import limit");
+    const name="Novel-Atlas-Journal-"+localDate()+"-"+newId().slice(0,12)+".md";
+    const file=await folder.getFileHandle(name,{create:true});
+    const writer=await file.createWritable();
+    try{
+      await writer.write(markdown);
+      await writer.close();
+    }catch(e){try{await writer.abort();}catch{}throw e;}
+    if(await (await file.getFile()).text()!==markdown)throw new Error("Verification failed");
+    if(!await update({folder,last:Date.now(),manual:false,snooze:0,issue:false}))
+      feedback="Copy saved, but this browser couldn’t remember the folder. Check settings.";
+    else feedback="Verified "+name;
+  }
+  let picking=false;
+  async function run(task){
+    busy=true;feedback="";
+    try{
+      if(navigator.locks)await navigator.locks.request(key,task);
+      else await task();
+    }catch{feedback="Couldn’t update backups. Please export a manual copy.";}
+    finally{busy=false;paint();}
+  }
+  function check(){
+    if(document.hidden||readingSaving||busy||picking)return;
+    return run(async()=>{
+      if(!await update()||!state.folder||!due()||state.issue)return;
+      try{await save(state.folder);}
+      catch{await update({issue:true,snooze:0});}
+    });
+  }
+  async function start(){
+    key="atlas-weekly:"+(document.body.dataset.backup||window.atlasProject||location.pathname.replace(/index\.html$/,""));
+    await update();
+    window.addEventListener("hashchange",()=>setTimeout(paint,0));
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("focus",check);
+    setInterval(check,15*60*1000);
+    setTimeout(check,0);
+  }
+  document.addEventListener("change",e=>{
+    if(!e.target.matches("[data-weekly-remind]"))return;
+    run(async()=>{await update({remind:e.target.checked,snooze:0});});
+  });
+  document.addEventListener("click",async e=>{
+    const button=e.target.closest("[data-weekly]");
+    if(!button)return;
+    const act=button.dataset.weekly;
+    if(act==="choose"){
+      let folder;
+      picking=true;
+      try{folder=await window.showDirectoryPicker({mode:"readwrite"});}
+      catch(err){
+        if(err.name!=="AbortError"){feedback="Folder unavailable. Use Export Markdown or try another folder.";paint();}
+        return;
+      }
+      finally{picking=false;}
+      return run(async()=>{
+        try{await save(folder);}
+        catch{feedback="Couldn’t verify a new backup. Check folder access or export manually.";}
+      });
+    }
+    const patch={
+      stop:{folder:null,issue:false},later:{snooze:Date.now()+day},
+      confirm:{last:state.download,manual:true,snooze:0},dismiss:{download:0}
+    }[act];
+    if(patch)await run(async()=>{await update(patch);});
+  });
+  async function downloaded(){
+    feedback="";
+    await update({download:Date.now()});
+    paint();
+  }
+  return {start,controls,downloaded};
 })();

@@ -156,6 +156,7 @@ async function startAtlas(){
     try {useLists(await trackerRequest("lists"));}
     catch {listError="Personal lists unavailable. Reload to try again.";}
   }
+  if(localTracker)await weeklyBackup.start();
   if(!Object.hasOwn(data.lists,shelf.collection))shelf.collection="";
   render(true);
 }

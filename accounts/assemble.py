@@ -27,7 +27,7 @@ def replace(text,old,new):
 
 index=(src/'index.html').read_text()
 index='\n'.join(line for line in index.splitlines() if 'Content-Security-Policy' not in line)
-index=replace(index,'<body>','<body data-vault="{{ vault }}" data-token="{{ token }}">')
+index=replace(index,'<body>','<body data-backup="{{ backup }}" data-vault="{{ vault }}" data-token="{{ token }}">')
 index=replace(index,'</nav>','<a class="account-link" href="/account/">Account</a></nav>')
 (out/'templates/reader.html').write_text(index)
 css=(src/'atlas.css').read_text()+"""
