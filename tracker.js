@@ -80,6 +80,7 @@ function quickFuture(id){
     trackerNotice()+'</div>';
 }
 function showQuickSave(id,state){
+  readingShelf.update(state);
   for(const item of document.querySelectorAll(".quick-future")){
     if(item.dataset.quickId===id)item.outerHTML=quickFuture(id);
   }
@@ -133,11 +134,17 @@ function bookLog(id) {
 }
 
 function trackerPage(tab) {
-  return '<section class="wrap tracker-page">'+pageHead("Your reading","Reading tracker")+
-    '<nav class="tracker-tabs" aria-label="Reading lists">'+Object.entries(trackerTabs).map(([id,label]) =>
-      '<a href="#/tracker/'+id+'"'+(tab === id ? ' aria-current="page"' : '')+'>'+label+'</a>').join("")+
-    '</nav>'+(browserStorage ? '<p class="local-note">Saved in this browser profile on this device. Use separate profiles on a shared computer. Export a backup before clearing site data or switching devices.</p>' : '')+
-    '<div class="tracker-body" data-tracker-tab="'+tab+'">'+unavailableTracker()+'</div>'+footer()+'</section>';
+  const detail=["reading","finished","future"];
+  const nav=["shelf","year","memory","shopping","all",...(detail.includes(tab)||tab==="all"?detail:[])];
+  return '<section class="wrap tracker-page"><header class="tracker-heading"><h1>Reading tracker</h1>'+
+    '<nav class="tracker-tabs" aria-label="Reading lists">'+nav.map(id=>
+      '<a href="#/tracker/'+id+'"'+(tab===id?' aria-current="page"':'')+'>'+trackerTabs[id]+'</a>').join("")+
+    '</nav></header><div class="tracker-body" data-tracker-tab="'+tab+'">'+unavailableTracker()+'</div>'+footer()+'</section>';
+}
+
+function backupFooter(){
+  return '<section class="backup-footer" aria-label="Reading backup">'+readingArchive.controls()+
+    (browserStorage ? '<p class="local-note">Saved in this browser profile on this device. Use separate profiles on a shared computer. Export a backup before clearing site data or switching devices.</p>' : '')+ '</section>';
 }
 
 function syncBookAnchor() {
@@ -184,6 +191,7 @@ async function loadTracker(body) {
     if (club) await club;
     if (body.isConnected) {
       fillTracker(body);
+      if(location.hash==="#/tracker/all/backup")body.querySelector(".backup-footer")?.scrollIntoView({block:"start"});
       refreshMarks();
       if (body.closest("#book-log")) refreshBadges();
     }
@@ -333,6 +341,7 @@ function trackerRows(state, tab) {
 }
 
 function shelfRows(state, tab) {
+  if(tab==="shelf")return readingShelf.view(state);
   const shopping = tab==="shopping";
   const holdings = Object.entries(state.holdings || {}).filter(([,entry]) =>
     entry.status === (shopping ? "buy" : "owned"));
@@ -393,18 +402,18 @@ function fillTracker(body) {
   } else {
     const tab = body.dataset.trackerTab;
     if(tab==="year"){
-      body.innerHTML=trackerNotice()+yearPath.view()+readingArchive.controls();
+      body.innerHTML=trackerNotice()+yearPath.view()+backupFooter();
       yearPath.mount(body);
       return;
     }
     if(tab==="memory"){
-      body.innerHTML=trackerNotice()+readingArchive.controls()+(!readingSnapshots.has("club")?'<p>Club data unavailable. Reload to include both journals.</p>':'')+literaryMemory.view();
+      body.innerHTML=trackerNotice()+(!readingSnapshots.has("club")?'<p>Club data unavailable. Reload to include both journals.</p>':'')+literaryMemory.view()+backupFooter();
       literaryMemory.mount(body);
       return;
     }
     const personal = tab==="shelf" || tab==="shopping";
-    body.innerHTML = trackerNotice()+readingArchive.controls()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
-      (personal || tab==="future" ? futureForms(tab) : '');
+    body.innerHTML = trackerNotice()+(personal ? shelfRows(state,tab) : trackerRows(state,tab))+
+      (personal || tab==="future" ? futureForms(tab) : '')+backupFooter();
     restoreOrbits(body);
   }
 }
@@ -681,6 +690,102 @@ function clubPage(year, identifier) {
     '<div class="tracker-body" data-tracker-scope="club">'+unavailableTracker()+'</div>'+
     '<nav class="adjacent" aria-label="Suggested reading order">'+adjacent+'</nav></div></div>'+footer()+'</section>';
 }
+
+/* The reading shelf is a view. A change of reading status never changes ownership. */
+const readingShelf=(()=>{
+  const labels={reading:"Currently reading",finished:"Completed",future:"To read",stopped:"Set aside",unread:"Unread"};
+  const glyph={
+    reading:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+    finished:'M4 12l5 5L20 6',
+    future:'M5 3h14M5 21h14M7 3v3q0 3 5 6-5 3-5 6v3m10-18v3q0 3-5 6 5 3 5 6v3M9 17.5h6M10 7.5h4',
+    stopped:'M8 5v14M16 5v14',
+    unread:'M6 3h12v18l-6-4-6 4Z'
+  };
+  const icon=k=>'<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="'+(k==="finished"?2.8:1.7)+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+glyph[k]+'"/></svg>';
+  const ornament='<span class="shelf-rule" aria-hidden="true"><svg viewBox="0 0 58 18" width="58" height="18" fill="none" stroke="currentColor"><path d="M0 9h19m20 0h19M29 1q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8Z"/><path fill="currentColor" d="M29 7l2 2-2 2-2-2Z"/><circle cx="12" cy="9" r="1.3"/><circle cx="46" cy="9" r="1.3"/></svg></span>';
+  function groups(state){
+    const rows=Object.fromEntries(Object.keys(labels).map(k=>[k,[]]));
+    for(const id of new Set([...Object.keys(state.books),...Object.keys(state.holdings||{})])){
+      const record=state.books[id]||emptyBook(),status=record.status;
+      const owned=state.holdings?.[id]?.status==="owned";
+      const finished=recordedFinish(record);
+      const group=status==="reading"||status==="paused"?"reading":status==="future"?"future":
+        status==="stopped"?"stopped":status==="finished"||finished?"finished":"unread";
+      if(group==="unread"&&!owned)continue;
+      const finish=Object.values(record.reads).reduce((date,v)=>v.finish>date?v.finish:date,"");
+      rows[group].push({id,record,status,owned,finish,title:title(id)});
+    }
+    for(const [key,items] of Object.entries(rows)){
+      items.sort((a,b)=>{
+        if(key==="future")return compareFuture(a,b);
+        if(key==="finished"&&a.finish!==b.finish)return b.finish.localeCompare(a.finish);
+        if(key==="reading"&&a.status!==b.status)return a.status==="reading"?-1:1;
+        return a.title.localeCompare(b.title,"en");
+      });
+    }
+    return Object.entries(rows).filter(([,items])=>items.length);
+  }
+  function page(item){
+    const {record,status,id}=item;
+    const [,read]=deskReading(record);
+    const p=read.progress;
+    const length=readingLength(id);
+    const meter=p?'<div class="leaf-progress"><progress aria-label="Pages read" value="'+p.page+'" max="'+p.total+'"></progress>'+
+      '<span>p. '+p.page.toLocaleString()+' of '+p.total.toLocaleString()+'</span></div>':
+      '<small>'+(read.start?"Started "+s(read.start):length?durationText(length)+" to read":"Start a reading log")+'</small>';
+    return '<div class="shelf-caption right-leaf"><span class="leaf-label">'+(status==="paused"?"Paused":"Reading")+'</span>'+
+      '<h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+meter+
+      href(book(id),"Open book ↗","leaf-open")+'</div>';
+  }
+  function card(key,item){
+    const {id,owned,finish}=item;
+    const open=key==="reading";
+    const symbol=key==="finished"||key==="future"?
+      '<span class="shelf-symbol" role="img" aria-label="'+(key==="finished"?"Completed":"Awaiting reading")+'">'+icon(key)+'</span>':"";
+    const art='<div class="shelf-art"><a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>'+symbol+'</div>';
+    const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div></div>';
+    const remove=owned?'<form data-reading-action="hold" data-item="'+s(id)+'"><button type="submit" class="holding-link" value="" aria-label="Remove '+s(item.title)+' from owned books" title="Remove ownership">×</button></form>':"";
+    return '<li data-shelf-book="'+s(id)+'">'+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
+      '<div class="shelf-foot">'+coverMark(id)+(key==="finished"&&finish?'<time datetime="'+s(finish)+'">'+s(finish)+'</time>':"")+
+      remove+'</div></li>';
+  }
+  function shelves(rows){
+    const sections=rows.map(([key,items])=>{
+      const route=key==="finished"?"finished":key==="reading"?"reading":key==="future"?"future":null;
+      const heading=route?href("#/tracker/"+route,labels[key]):labels[key];
+      return '<section class="shelf-group" data-shelf-group="'+key+'" aria-labelledby="shelf-'+key+'">'+
+        '<div class="shelf-divider"><h2 tabindex="-1" id="shelf-'+key+'">'+heading+' <span>'+items.length+'</span></h2>'+ornament+
+        (key==="future"?href("#/tracker/future","Suggested order ↗","text-link"):"")+'</div>'+
+        '<ul class="shelf-run">'+items.map(item=>card(key,item)).join("")+'</ul></section>';
+    }).join("");
+    return '<div class="personal-shelf unified-shelf">'+(sections||'<p class="tracker-empty">Your shelf is empty. Add a book below or mark one as reading, finished or to read.</p>')+'</div>';
+  }
+  function bar(rows){
+    return '<div class="shelf-jumps">'+rows.map(([key,items])=>
+      '<button type="button" data-shelf-jump="'+key+'" title="'+labels[key]+'">'+icon(key)+'<span>'+labels[key]+'</span> <b>'+items.length+'</b></button>').join("")+'</div>';
+  }
+  function view(state){
+    const rows=groups(state);
+    return '<div class="shelf-toolbar"><div class="shelf-tools">'+bar(rows)+'<button class="button" type="button" data-add-title>+ Add book</button></div>'+
+      orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+shelves(rows)+
+      '<div class="add-caption"><h2>Add a book</h2>'+href("#/tracker/future","Future reading","text-link")+'</div>';
+  }
+  function update(state){
+    const shelf=document.querySelector(".unified-shelf");
+    if(!shelf)return;
+    const rows=groups(state);
+    shelf.outerHTML=shelves(rows);
+    document.querySelector(".shelf-jumps").outerHTML=bar(rows);
+  }
+  document.addEventListener("click",event=>{
+    const key=event.target.closest("[data-shelf-jump]")?.dataset.shelfJump;
+    if(!key)return;
+    const heading=document.getElementById("shelf-"+key);
+    heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  });
+  return {view,update};
+})();
 
 /* Private editions and their guide links are projected only in this reader. */
 const personalBooks=(()=>{
@@ -1677,6 +1782,11 @@ const readingArchive=(()=>{
       '<input type="file" aria-label="Backup file" accept=".md,.markdown,text/markdown,.json" hidden data-archive-file>'+
       '<div class="archive-preview" hidden></div></div>';
   }
+  function archiveNotice(body){
+    const notice=body.querySelector(":scope > .tracker-notice, :scope > .backup-footer > .tracker-notice");
+    body.querySelector(".backup-footer").prepend(notice);
+    return notice;
+  }
   const pending=new WeakMap();
   function preview(body){
     return body.querySelector(".archive-preview");
@@ -1692,7 +1802,7 @@ const readingArchive=(()=>{
     box.request=request;
     box.hidden=false;
     box.textContent="Checking file…";
-    body.querySelector(".tracker-notice").textContent="";
+    archiveNotice(body).textContent="";
     try{
       const data=await read(file);
       if(box.request!==request||!box.isConnected)return;
@@ -1704,14 +1814,14 @@ const readingArchive=(()=>{
     }catch(error){
       if(box.request!==request||!box.isConnected)return;
       box.hidden=true;
-      body.querySelector(".tracker-notice").textContent=error.message;
+      archiveNotice(body).textContent=error.message;
     }
   });
   document.addEventListener("click",async event=>{
     const button=event.target.closest(".archive-bar button");
     if(!button||button.hasAttribute("data-weekly"))return;
     const body=button.closest(".tracker-body"),box=preview(body);
-    const notice=body.querySelector(".tracker-notice");
+    const notice=archiveNotice(body);
     if(readingSaving){notice.textContent="Wait for the current save to finish.";return;}
     if(button.hasAttribute("data-archive-choose"))return body.querySelector("[data-archive-file]").click();
     if(button.hasAttribute("data-archive-cancel")){
@@ -1737,7 +1847,9 @@ const readingArchive=(()=>{
         if(body.isConnected){
           fillTracker(body);
           refreshMarks();
-          body.querySelector(".tracker-notice").textContent=message;
+          const result=archiveNotice(body);
+          result.textContent=message;
+          result.scrollIntoView({block:"nearest"});
         }
       }
     }catch(error){notice.textContent=error.message||"Backup unavailable. Reload and try again.";}
@@ -1843,7 +1955,7 @@ const weeklyBackup=(()=>{
     }
     box.innerHTML='<strong>'+(state.issue?'Check your backup folder':'Time to back up your journal')+'</strong>'+
       '<span>'+(state.last?'Last backup · '+when(state.last):'Keep a private Markdown copy of your reading.')+'</span>'+
-      '<a href="#/tracker/all">Open backups →</a> '+action("later","Remind me tomorrow");
+      '<a href="#/tracker/all/backup">Open backups →</a> '+action("later","Remind me tomorrow");
   }
   async function save(folder){
     if(await folder.queryPermission({mode:"readwrite"})!=="granted")throw new Error("Permission needed");

@@ -85,3 +85,7 @@ Use **My shelf → Add book** or Future reading. Type details offline or select 
 The default is off. Matching guides, Markdown briefs and draft review work without a key. To let signed-in readers request paid research, add ATLAS_GUIDE_KEY to the private server .env using a dedicated OpenAI project key, then run docker compose up -d --build --wait. Set usage alerts and restrict invitations. Remove the variable and recreate the reader service to turn it off. Never commit a key. ATLAS_GUIDE_MODEL defaults to gpt-5-mini and must support web search through the Responses API.
 
 The reader explicitly requests each draft. The operator and external provider can see the title, author and ISBN on that request. The service sends no journal, shelf, account name, or rating. It asks for web search and disables response storage. That setting does not guarantee zero provider retention. [Provider data controls](https://developers.openai.com/api/docs/guides/your-data) and [web search](https://developers.openai.com/api/docs/guides/tools-web-search) describe the service. The 60-second per-reader cooldown is per worker and resets on restart. It is not a spending cap. The client reviews the draft before storing it in the encrypted tracker.
+
+## Reading shelf
+
+Tracker opens one shelf for the signed-in reader. Progress, finished books, the reading queue and unread holdings use the existing records. Use the counts to jump between sections and the footer of any tracker view to export or import a private Markdown backup.
