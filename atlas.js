@@ -834,41 +834,63 @@ function lensView(id,trail){
   const kind=trail.filter||"all";
   const values=groups[kind];
   const topics=new Map();
+  const addTopic=(label,edge)=>{
+    if(!topics.has(label))topics.set(label,[]);
+    topics.get(label).push(edge);
+  };
   if(["theme","style","genre","lens","series","path"].includes(kind)){
+    for(const edge of values)addTopic(edge[2],edge);
+  }
+  const directions=["Earlier voices","Later readers"];
+  if(kind==="writers" || kind==="contact"){
+    // Keep an empty direction selectable at the end of a chain.
+    if(kind==="writers")for(const label of directions)topics.set(label,[]);
     for(const edge of values){
-      if(!topics.has(edge[2]))topics.set(edge[2],[]);
-      topics.get(edge[2]).push(edge);
+      const other=works.get(edge[0]).authorId;
+      if(kind==="writers")addTopic(directions[data.influences[edge[2]].earlier===other?0:1],edge);
+      addTopic(authors.get(other).name,edge);
     }
   }
   if(!topics.has(trail.topic))trail.topic="";
   const result=distinctEdges(topics.get(trail.topic)||values);
   const pages=Math.max(1,Math.ceil(result.length/11));
-  trail.page=(trail.page||0)%pages;
+  trail.page=((trail.page||0)+pages)%pages;
   const options=Object.entries(orbitKinds).map(([k,name])=>{
     const count=distinctEdges(groups[k]).length;
     return '<option value="'+k+'"'+(kind===k?' selected':'')+'>'+s(name)+(k==="all"?"":" · "+count)+'</option>';
   }).join("");
-  const topicOptions=Array.from(topics).sort(([a],[b])=>a.localeCompare(b)).map(([topic,edges])=>
-    '<option value="'+s(topic)+'"'+(topic===trail.topic?' selected':'')+'>'+s(topic)+' · '+edges.length+'</option>').join("");
+  const topicOptions=Array.from(topics).sort(([a],[b])=>{
+    const rank=x=>directions.includes(x)?directions.indexOf(x):2;
+    return rank(a)-rank(b)||a.localeCompare(b);
+  }).map(([topic,edges])=>
+    '<option value="'+s(topic)+'"'+(topic===trail.topic?' selected':'')+'>'+s(topic)+' · '+distinctEdges(edges).length+'</option>').join("");
   const control='<select data-filter-kind aria-label="Filter connections">'+options+'</select>'+
     (topics.size>1?'<select data-filter-topic aria-label="Narrow connections"><option value="">All matches</option>'+topicOptions+'</select>':"")+
-    (pages>1?'<button type="button" data-more-matches aria-label="Next set of connections">'+(trail.page+1)+' / '+pages+' →</button>':"");
+    (pages>1?'<div class="match-pages"><button type="button" data-prev-matches aria-label="Previous set of connections">←</button>'+
+      '<span aria-live="polite">'+(trail.page+1)+' / '+pages+'</span>'+
+      '<button type="button" data-more-matches aria-label="Next set of connections">→</button></div>':"");
   const edges=result.slice(trail.page*11,trail.page*11+11);
-  const message=!result.length?'No shared matches here. <button type="button" data-clear-lens>Show all connections</button>':
-    kind==="all"?"":s(orbitKinds[kind])+' · '+result.length+(result.length===1?' match':' matches')+
-    (topics.size===1?' · '+s(topics.keys().next().value):'');
+  const empty=directions.includes(trail.topic)?"No "+trail.topic.toLowerCase()+" recorded here.":"No shared matches here.";
+  const narrow=trail.topic||(topics.size===1?topics.keys().next().value:"");
+  const message=!result.length?empty+' <button type="button" data-clear-lens>Show all connections</button>':
+    kind==="all"?"":s(orbitKinds[kind])+(narrow?' · '+s(narrow):'')+' · '+result.length+(result.length===1?' match':' matches');
   return {control,edges,message};
 }
 function redrawLens(el,action){
   const trail=trails.get(orbitKey(el.getAttribute("aria-label")));
-  if(action==="more")trail.page++;
+  if(action==="more"||action==="previous")trail.page+=action==="more"?1:-1;
   else{
     trail.page=0;
     trail.topic=action==="topic"?el.querySelector("[data-filter-topic]").value:"";
     trail.filter=action==="reset"?"all":el.querySelector("[data-filter-kind]").value;
   }
-  orbitMove(el,0,false,false,"filter");
-  el.querySelector(action==="more"?"[data-more-matches]":action==="topic"?"[data-filter-topic]":"[data-filter-kind]")?.focus({preventScroll:true});
+  clearPreview(el);
+  const id=el.dataset.centre, lens=lensView(id,trail);
+  el.querySelector(".orbit-filters").innerHTML=lens.control;
+  el.querySelector(".moons").innerHTML=relatedMoons(id,lens.edges);
+  el.querySelector(".trail-note").innerHTML=lensNote(trail,lens);
+  const controls={previous:"[data-prev-matches]",more:"[data-more-matches]",topic:"[data-filter-topic]"};
+  el.querySelector(controls[action]||"[data-filter-kind]")?.focus({preventScroll:true});
 }
 document.addEventListener("change",event=>{
   if(event.target.matches("[data-filter-kind],[data-filter-topic]"))
@@ -907,9 +929,10 @@ function previewBook(event){
   const w=works.get(id);
   const reason=edge?whyRelated(from,edge):lengthText(readingLength(id));
   el.querySelector(".peek-cover").innerHTML=thumb(id);
-  el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview · Select cover to open'+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
+  el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview'+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
     '<div class="peek-title">'+s(w.title)+'</div><div class="peek-by">'+s(w.author||"Collective work")+'</div>'+
     '<p class="peek-excerpt">'+invitation(id,true)+'</p><p class="peek-reason">'+s(reason)+'</p>';
+  el.querySelector(".orbit-actions").dataset.selected="Selected · "+title(from);
   el.classList.add("previewing");
   const copy=el.querySelector(".peek-copy");
   const bounds=()=>copy.getBoundingClientRect();
@@ -963,7 +986,7 @@ function moon(id,k,count,side,attribute,label,number){
 function trailFor(key,seed){
   const trail=trails.get(key);
   if(trail?.seed===seed)return trail;
-  const fresh={seed,steps:[]};
+  const fresh={seed,steps:[],filter:trail?.filter,topic:trail?.topic,page:0};
   trails.set(key,fresh);
   return fresh;
 }
@@ -1047,7 +1070,7 @@ function orbitMarkup(ids,name,homePage,year=""){
   orbitMemory.set(orbitKey(name),ids[n]);
   const trail=trailFor(orbitKey(name),ids[n]);
   const id=fanMode?ids[n]:centre(trail);
-  const lens=lensView(id,trail);
+  const lens=lensView(id,fanMode?{...trail}:trail);
   const scene=orbitScene(ids,n,homePage,year,id), buttons=orbitButtons(ids,n,id,lens);
   const pages=ids.length>12;
   return '<section class="cosmos dark '+(homePage?'discover':'embedded')+(fanMode?' fan':'')+'" data-index="'+n+'" data-centre="'+s(id)+'" data-ids="'+s(ids.join(" "))+'" aria-label="'+s(name)+'">'+
@@ -1106,7 +1129,7 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   if(!option && !active) featured=n;
   orbitMemory.set(key,ids[n]);
   const scene=orbitScene(ids,n,!option,option?.dataset.year,id);
-  const lens=lensView(id,trail);
+  const lens=lensView(id,fanMode?{...trail}:trail);
   const buttons=orbitButtons(ids,n,id,lens);
   el.querySelector(".orbit-filters").innerHTML=lens.control;
   el.dataset.centre=id;
@@ -1181,6 +1204,7 @@ document.addEventListener("click",event=>{
     home.scrollIntoView();
     home.querySelector(".focus-art").focus({preventScroll:true});
   } else if(el){
+    if(target.hasAttribute("data-prev-matches"))redrawLens(el,"previous");
     if(target.hasAttribute("data-more-matches"))redrawLens(el,"more");
     if(target.hasAttribute("data-clear-lens"))redrawLens(el,"reset");
     if(target.hasAttribute("data-neighbour")) orbitMove(el,Number(target.dataset.neighbour),false,false,"follow");

@@ -1426,7 +1426,9 @@ h3{font-size:1.35rem}
 /* Connection filters, in-place saving and jacket previews */
 .orbit-filters{display:flex;align-items:center;gap:6px;min-width:0}
 .fan .orbit-filters{display:none}
-.orbit-filters select{border:1px solid #bba8ff63;color:#e3dafb;background:#211b36;min-height:32px;max-width:175px;border-radius:20px;padding:4px 9px;font:500 .78rem/1.3 var(--sans);text-overflow:ellipsis}
+.match-pages{display:flex;align-items:center;white-space:nowrap;gap:2px;color:var(--mint);font:500 .74rem var(--sans);font-variant-numeric:tabular-nums}
+.orbit-tools .match-pages button{min-width:28px;min-height:32px}
+.orbit-filters select{min-width:0;border:1px solid #bba8ff63;color:#e3dafb;background:#211b36;min-height:32px;max-width:175px;border-radius:20px;padding:4px 9px;font:500 .78rem/1.3 var(--sans);text-overflow:ellipsis}
 .orbit-tools .orbit-filters button,.orbit-tools .orbit-filters button:hover{padding:0 6px;font-size:.74rem;white-space:nowrap;color:var(--mint)}
 .orbit-tools .orbit-filters button:hover{text-decoration:underline}
 .orbit-filters select:hover{border-color:var(--accent)}
@@ -1479,7 +1481,8 @@ h3{font-size:1.35rem}
 @container(max-width:735px){
  .orbit-tools .resume-guide{max-width:24%}
  .orbit-tools .orbit-filters{order:5;flex:1 0 100%;justify-content:center}
- .orbit-tools .orbit-filters select{min-width:0;max-width:46%}
+ .orbit-tools .orbit-filters select{min-width:0;max-width:48%;padding-inline:6px 0;font-size:.72rem}
+ .orbit-tools .orbit-filters{gap:4px}
  .orbit-tools:has([data-filter-topic]) .resume-guide{max-width:23%}
  .orbit-tools .orbit-filters button{padding:0}
  .orbit-marks .save-future{padding:6px 10px}
@@ -1491,3 +1494,9 @@ h3{font-size:1.35rem}
  .previewing .peek-copy{min-height:0;bottom:0;top:auto}
  .peek-label{font-size:.59rem;letter-spacing:.07em}
 }
+
+.previewing .orbit-actions{position:relative}
+.previewing .orbit-actions>*,.previewing .orbit-marks{opacity:0;pointer-events:none}
+.previewing .orbit-actions::before,.previewing .orbit-actions::after{position:absolute;left:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:500 .8rem/1.3 var(--sans);pointer-events:none}
+.previewing .orbit-actions::before{content:"Select this cover to explore it →";top:4px;color:#eadfff}
+.previewing .orbit-actions::after{content:attr(data-selected);top:27px;color:#afa7c7;font-size:.74rem}
