@@ -56,7 +56,7 @@ const button = (label, id) => '<button class="button outline" id="' + id + '">' 
 const meta = text => '<p class="metadata">' + s(text) + '</p>';
 const eyebrow = text => '<p class="eyebrow">' + s(text) + '</p>';
 const colour = id => palette[Array.from(id).reduce((sum,c)=>sum+c.codePointAt(0),0)%palette.length];
-const status = work => work.coverStatus === "guide" ? "Guide" : work.disposition === "pending" ? "Pending" : "Indexed";
+const status = work => work.personal ? "Personal" : work.coverStatus === "guide" ? "Guide" : work.disposition === "pending" ? "Pending" : "Indexed";
 const title = id => works.get(id)?.title;
 const guide = id => data.guides[id];
 const readingLength = id => data.readingLengths[id];
@@ -83,7 +83,7 @@ const allAuthors = [...data.authors].sort((a,b) => a.name.localeCompare(b.name,"
 function byAuthor(entries) {
   const groups = new Map();
   for (const {work} of entries) {
-    const id = work.authorId || "";
+    const id = work.personal ? "private:"+work.author : work.authorId || "";
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(work);
   }
@@ -94,8 +94,8 @@ function byAuthor(entries) {
 function authorTree(groups) {
   return '<div class="author-tree">'+groups.map(([id,books]) =>
     '<details'+(groups.length <= 3 ? ' open' : '')+'><summary>'+
-    s(authors.get(id)?.name || "Collective work")+' <small>'+books.length+'</small></summary>'+
-    (id ? href(person(id),"Author profile","text-link") : '')+
+    s(books[0].personal ? books[0].author||"Personal book" : authors.get(id)?.name || "Collective work")+' <small>'+books.length+'</small></summary>'+
+    (authors.has(id) ? href(person(id),"Author profile","text-link") : '')+
     '<ul>'+books.map(work => '<li>'+thumb(work.id)+href(book(work.id),work.title)+tagsFor(work)+'</li>').join("")+'</ul></details>'
   ).join("")+'</div>';
 }
@@ -175,10 +175,10 @@ function thumb(id) {
 function folio(id, extra="") {
   const work = works.get(id);
   const cover = data.covers[id];
-  if (cover?.url || cover?.source) {
-    return '<div class="folio illustrated historical '+extra+'" aria-hidden="true"><img data-jacket="'+s(id)+'" src="./'+cover.asset+'" alt="" loading="lazy" decoding="async"></div>';
+  if (work.personal || cover?.url || cover?.source) {
+    return '<div class="folio illustrated historical '+extra+'" aria-hidden="true"><img data-jacket="'+s(id)+'" src="'+cover.asset+'" alt="" loading="lazy" decoding="async"></div>';
   }
-  const art = cover ? '<img data-jacket="'+s(id)+'" src="./'+cover.asset+'" alt="" loading="lazy" decoding="async">' : "";
+  const art = cover ? '<img data-jacket="'+s(id)+'" src="'+cover.asset+'" alt="" loading="lazy" decoding="async">' : "";
   return '<div class="folio '+extra+(cover?.source ? " illustrated historical" : cover ? " illustrated" : "")+'" style="--cloth:'+colour(id)+'" aria-hidden="true">'+art+
     '<span class="ornament">✧</span><b>'+s(work.title)+'</b><span class="folio-by">'+s(work.author)+'</span></div>';
 }
@@ -274,9 +274,9 @@ function library(){
 function facetSpecs(){
   return [
     ["collection",Object.entries(data.lists).map(([id,g])=>[id,g.name]),x=>x.lists],
-    ["status",["Guide","Indexed","Pending"].map(x=>[x,x]),status],
+    ["status",["Guide","Indexed","Pending","Personal"].map(x=>[x,x]),status],
     ["author",allAuthors.map(x=>[x.id,x.name]),x=>x.authorId],
-    ["kind",allKinds.map(x=>[x,x]),x=>x.kind],
+    ["kind",[...allKinds,"Personal book"].map(x=>[x,x]),x=>x.kind],
     ["theme",allTags.map(x=>[x,x]),x=>guide(x.id)?.tags || []],
     ...Object.entries(facetValues).map(([field,key])=>[field,optionsFor(field),x=>x[key]]),
     ...scoreFields.map(field=>[field,bands[field].map((label,index)=>[String(index+1),label]),
@@ -442,7 +442,7 @@ function seriesReading(id){
 function bookRoom(id){
   const w=works.get(id);
   const g=guide(id);
-  const name=w.author ? href(person(w.authorId),w.author) : "Collective work";
+  const name=w.personal ? byline(w) : w.author ? href(person(w.authorId),w.author) : "Collective work";
   const cover = data.covers[id];
   const jacketLabel = cover ? cover.credit : "Typographic title page · "+publicationDate(w);
   const jacketCredit = cover?.url
@@ -465,6 +465,9 @@ function bookRoom(id){
   const jump = '<button type="button" class="log-jump" data-log-jump aria-controls="book-log">'+
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M16 5l3 3M9 15l4-1L22 5l-3-3-9 9z"/></svg>Reading log</button>';
   const readerStart='<section class="reader" tabindex="0" aria-labelledby="book-title">';
+  if(w.personal)return '<article class="book personal-book'+(paperMode?' paper':'')+'">'+panel+
+    '<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
+    metadataLinks+personalBooks.details(w)+log+'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+'</aside>'+footer()+'</section></article>';
   if(!g) return '<article class="book'+(paperMode?' paper':'')+'">'+panel+'<aside class="gallery">'+skyArt()+coverMark(id)+folio(id)+jacketCredit+jump+'</aside>'+readerStart+heading+
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
     (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
@@ -748,12 +751,12 @@ function showQuickSearch() {
   const terms = query.split(" ");
   const hits = query ? alphabetic.filter(({work}) => {
     const author = authors.get(work.authorId);
-    const names = normal([work.title,work.raw,...work.aliases,author?.name,...(author?.aliases || [])].join(" "));
+    const names = normal([work.title,work.raw,work.author,...work.aliases,author?.name,...(author?.aliases || [])].join(" "));
     return terms.every(term => names.includes(term));
   }).sort((a,b) => Number(normal(b.work.title).startsWith(query))-Number(normal(a.work.title).startsWith(query))) : [];
   const groups = byAuthor(hits.slice(0,8));
   quickResults.innerHTML = groups.map(([id,books]) =>
-    '<section><p>'+ (id ? href(person(id),authors.get(id).name) : "Collective work") +'</p><ul>'+
+    '<section><p>'+ (authors.has(id) ? href(person(id),authors.get(id).name) : byline(books[0])) +'</p><ul>'+
     books.map(work => '<li>'+href(book(work.id),work.title)+'</li>').join("")+'</ul></section>'
   ).join("")+ (query && !hits.length ? '<p class="metadata">No matching titles or authors.</p>' : '')+
     '<button type="submit" class="quick-browse">'+(query ? "Search the full library" : "Browse all authors and books")+'</button>';
