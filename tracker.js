@@ -790,7 +790,7 @@ const readingShelf=(()=>{
   function view(state){
     const rows=groups(state);
     return '<div class="shelf-toolbar"><div class="shelf-tools">'+bar(rows)+'<button class="button" type="button" data-add-title>+ Add book</button></div>'+
-      orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+shelves(rows,state)+
+      orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+yearPath.dock()+shelves(rows,state)+
       '<div class="add-caption"><h2>Add a book</h2>'+href("#/tracker/future","Future reading","text-link")+'</div>';
   }
   function update(state){
@@ -875,6 +875,19 @@ const readingShelf=(()=>{
   }
   function move(id,to,position,revision){
     const state=snapshot().state;
+    if(to==="path"){
+      const year=yearPath.destination();
+      if(!readingLength(id))return notify("Add an edition length before planning this title.");
+      const plan=yearPath.get(year);
+      if(plan.ids.includes(id))return notify(title(id)+" is already in your "+year+" path.");
+      const added={...plan,ids:[...plan.ids,id]};
+      const eta=yearPath.analyse(year,added).prediction;
+      commit(id,next=>{
+        (next.plans??={})[year]=added;
+        return next;
+      },year+" · #"+added.ids.length+" · "+title(id)+(eta?" · Finish "+eta:""),true,revision);
+      return;
+    }
     const old=state.books[id]?.status||"unread";
     if(to===old&&to!=="future")return;
     if(to==="unread"&&state.holdings?.[id]?.status!=="owned"&&
@@ -902,7 +915,7 @@ const readingShelf=(()=>{
     box.setAttribute("aria-labelledby","shelf-move-title");
     box.innerHTML='<form><small>Move book</small><h2 id="shelf-move-title">'+s(title(id))+'</h2>'+
       '<label>Section<select name="section">'+Object.entries(labels).map(([key,label])=>
-        '<option value="'+key+'"'+(key===status?" selected":"")+'>'+label+'</option>').join("")+'</select></label>'+
+        '<option value="'+key+'"'+(key===status?" selected":"")+'>'+label+'</option>').join("")+'<option value="path">Add to '+yearPath.destination()+' path</option></select></label>'+
       '<label>Reading position<input type="number" inputmode="numeric" name="position" min="1" max="'+(queue.length+(current<0?1:0))+'" value="'+(current<0?queue.length+1:current+1)+'" required></label>'+
       '<p></p><div><button type="button">Cancel</button><button type="submit" class="button">Move book</button></div></form>';
     const form=box.querySelector("form"),select=form.elements.section,pos=form.elements.position;
@@ -911,7 +924,7 @@ const readingShelf=(()=>{
       pos.disabled=pos.parentElement.hidden=!future;
       const others=queue.filter(x=>x!==id);
       const index=Number(pos.value)-1;
-      box.querySelector("p").textContent=future&&pos.validity.valid?
+      box.querySelector("p").textContent=select.value==="path"?"Adds this book to the annual path and keeps its shelf status.":future&&pos.validity.valid?
         (others[index]?"Before "+title(others[index]):"Last in your queue"):
         select.value==="finished"?"Uses today’s date for a new finish.":
         select.value==="reading"&&status==="finished"?"Starts a reread and keeps the previous finish.":
@@ -980,12 +993,13 @@ const readingShelf=(()=>{
     d.handle.setPointerCapture(d.pointer);
     d.node.classList.add("shelf-moving");
     d.tray=document.createElement("div");
-    d.tray.className="drop-tray";
-    d.tray.innerHTML=Object.entries(labels).map(([key,label])=>'<div data-drop="'+key+'">'+icon(key)+
-      '<span>'+(key==="reading"?"Reading":key==="stopped"?"Set aside":label)+'</span></div>').join("");
+    d.tray.className=d.annual?"path-drag-hint":"drop-tray";
+    d.tray.innerHTML=d.annual?"Drag to a new position":Object.entries(labels).map(([key,label])=>'<div data-drop="'+key+'">'+icon(key)+
+      '<span>'+(key==="reading"?"Reading":key==="stopped"?"Set aside":label)+'</span></div>').join("")+
+      '<div data-drop="path"><b>＋ '+yearPath.destination()+'</b><span>Year path</span></div>';
     d.ghost=document.createElement("div");
     d.ghost.className="drag-jacket";
-    const image=d.node.querySelector(".shelf-art img");
+    const image=d.node.querySelector(".shelf-art img,.year-art img");
     if(image){
       const cover=new Image();
       cover.src=image.src;
@@ -997,16 +1011,37 @@ const readingShelf=(()=>{
     d.ghost.append(caption);
     document.body.append(d.tray,d.ghost);
     document.body.classList.add("shelf-dragging");
-    d.queue=getQueue(snapshot().state);
+    d.queue=d.annual?Array.from(d.node.parentElement.children,n=>n.dataset.yearId):getQueue(snapshot().state);
     d.ranks=new Map(d.queue.map((key,i)=>[key,i]));
     frame=requestAnimationFrame(track);
+  }
+  function annualTarget(d,target){
+    const row=target?.closest("[data-year-id]");
+    const valid=row&&row!==d.node&&row.parentElement===d.node.parentElement;
+    let side,index;
+    if(valid){
+      const rect=row.getBoundingClientRect();
+      const rank=d.ranks.get(row.dataset.yearId);
+      const ahead=d.ranks.get(d.id)<rank;
+      const after=(d.y-rect.top)/rect.height>=(ahead ? .4 : .6);
+      side=after?"path-after":"path-before";
+      index=rank+Number(after)-Number(ahead);
+    }
+    if(d.marker!==row||d.side!==side){
+      d.marker?.classList.remove("path-before","path-after");
+      if(valid)row.classList.add(side);
+      d.marker=row;d.side=side;
+      d.tray.textContent=valid?"Move to #"+(index+1)+" · "+title(d.id):"Drag to a new position";
+    }
+    d.position=index;
   }
   function locate(){
     const d=drag;
     const target=document.elementFromPoint(d.x,d.y);
-    const zone=target?.closest("[data-drop],[data-shelf-jump],[data-shelf-group]");
+    if(d.annual)return annualTarget(d,target);
+    const zone=target?.closest('[data-drop],[data-shelf-jump],[data-shelf-group],.tracker-tabs a[href="#/tracker/year"]');
     const section=zone?.dataset.shelfGroup;
-    const to=section||zone?.dataset.drop||zone?.dataset.shelfJump;
+    const to=section||zone?.dataset.drop||zone?.dataset.shelfJump||(zone?"path":null);
     if(d.zone!==zone){
       d.zone?.classList.remove("drop-active");
       zone?.classList.add("drop-active");
@@ -1051,7 +1086,8 @@ const readingShelf=(()=>{
     if(!d?.node.isConnected){cancel();return;}
     d.ghost.style.transform="translate("+Math.max(0,Math.min(innerWidth-105,d.x-50))+"px,"+(d.y>175?d.y-155:d.y+18)+"px) rotate(-5deg)";
     const edge=d.tray.getBoundingClientRect();
-    const delta=d.y<63?-Math.ceil((63-d.y)/3):d.y>innerHeight-65?Math.ceil((d.y-innerHeight+65)/3):0;
+    const top=d.annual?document.getElementById("top").offsetHeight+38:63;
+    const delta=d.y<top?-Math.min(20,Math.ceil((top-d.y)/3)):d.y>innerHeight-65?Math.ceil((d.y-innerHeight+65)/3):0;
     if(delta&&!(d.y>=edge.top&&d.y<=edge.bottom&&d.x>=edge.left&&d.x<=edge.right))window.scrollBy({top:delta,behavior:"instant"});
     if(d.lastX!==d.x||d.lastY!==d.y||d.scroll!==scrollY){
       locate();
@@ -1067,18 +1103,20 @@ const readingShelf=(()=>{
     d.tray.remove();d.ghost.remove();
     d.node.classList.remove("shelf-moving");
     d.zone?.classList.remove("drop-active");
-    d.marker?.classList.remove("insert-before","insert-after");
+    d.marker?.classList.remove("insert-before","insert-after","path-before","path-after");
     document.body.classList.remove("shelf-dragging");
     if(d.handle.hasPointerCapture(d.pointer))d.handle.releasePointerCapture(d.pointer);
   }
-  document.addEventListener("dragstart",e=>{if(e.target.closest(".unified-shelf .shelf-art"))e.preventDefault();});
+  document.addEventListener("dragstart",e=>{if(e.target.closest(".unified-shelf .shelf-art,.year-art"))e.preventDefault();});
   document.addEventListener("pointerdown",e=>{
     if(drag||!e.isPrimary||e.button!==0||readingSaving)return;
-    const handle=e.target.closest(".shelf-grip")||(e.pointerType==="mouse"&&e.target.closest(".shelf-art a"));
+    if(e.target.closest(".jacket-dots"))return;
+    const handle=e.target.closest(".shelf-grip,.path-grip")||(e.pointerType==="mouse"&&e.target.closest(".shelf-art a,.year-art"));
     if(!handle)return;
-    const node=handle.closest("[data-shelf-book]");
+    const node=handle.closest("[data-shelf-book],[data-year-id]");
     if(!node)return;
-    drag={node,handle,id:node.dataset.shelfBook,pointer:e.pointerId,x:e.clientX,y:e.clientY,revision:snapshot().revision};
+    const annual=node.closest(".year-room");
+    drag={node,annual,handle,id:node.dataset.shelfBook||node.dataset.yearId,pointer:e.pointerId,x:e.clientX,y:e.clientY,revision:snapshot().revision};
   });
   document.addEventListener("pointermove",e=>{
     const d=drag;
@@ -1098,11 +1136,13 @@ const readingShelf=(()=>{
     locate();cancel();
     // Suppress the synthetic cover navigation after a drop, including a no-op.
     const block=ev=>{
-      if(ev.detail&&ev.target.closest("[data-shelf-book]")===d.node){ev.preventDefault();ev.stopImmediatePropagation();}
+      if(ev.detail&&ev.target.closest("[data-shelf-book],[data-year-id]")===d.node){ev.preventDefault();ev.stopImmediatePropagation();}
     };
     window.addEventListener("click",block,true);
     setTimeout(()=>window.removeEventListener("click",block,true),350);
-    if(d.to)move(d.id,d.to,d.position,d.revision);
+    if(d.annual&&d.position!==undefined)
+      d.annual.dispatchEvent(new CustomEvent("pathmove",{detail:{id:d.id,index:d.position,revision:d.revision}}));
+    else if(d.to)move(d.id,d.to,d.position,d.revision);
   });
   document.addEventListener("pointercancel",e=>{if(e.pointerId===drag?.pointer)cancel();});
   document.addEventListener("lostpointercapture",e=>{if(e.pointerId===drag?.pointer)cancel();});
@@ -2661,6 +2701,8 @@ const yearPath=(()=>{
   const defaults=()=>({minutes:30,days:5,speed:100,history:true,ids:[]});
   const get=y=>plans()[y]||defaults();
   const selected=()=>Number(Object.keys(plans()).find(k=>+k>=thisYear()&&plans()[k].ids.length)||thisYear());
+  let shelfYear;
+  const destination=()=>shelfYear||selected();
   const fmt=n=>Number(n.toFixed(1)).toLocaleString();
   const date=t=>new Date(t).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
   const yearOptions=y=>[...new Set([...Object.keys(plans()).map(Number),...Array.from({length:11},(_,i)=>thisYear()+i),+y])]
@@ -2691,7 +2733,8 @@ const yearPath=(()=>{
     const now=Date.parse(today()),start=Math.max(now,Date.UTC(y,0,1)),end=Date.UTC(+y+1,0,1);
     const books=journalBooks(),recent=observed(books,now);
     const pace=plan.speed/100,budget=plan.minutes*plan.days/60;
-    const rate=Math.min(budget*pace,plan.history&&recent?recent:Infinity);
+    const measured=!!(plan.history&&recent);
+    const rate=measured?recent:budget*pace;
     const weeks=Math.max(0,(end-start)/day/7);
     let work=0,total=0;
     const rows=plan.ids.map(id=>{
@@ -2710,10 +2753,10 @@ const yearPath=(()=>{
     const count=rows.filter(x=>x.done).length,next=rows.find(x=>!x.done);
     const needed=weeks?work/weeks/pace:Infinity;
     const outcome=!rows.length?"Choose a first book":!next?"Path complete":!weeks?"Year ended":
-      work<=rate*weeks?"On track":needed>budget?"Over budget":"Behind at recent pace";
+      work<=rate*weeks?"On track":measured?"Behind at recent pace":"Over budget";
     const eta=rows.filter(x=>!x.done).at(-1)?.finish;
     const prediction=!weeks||!next?"":Number.isFinite(eta)&&eta<Date.UTC(10000,0,1)?date(eta):"Beyond forecast range";
-    return {rows,count,next,outcome,prediction,rate,recent,budget,needed,weeks,work:work/pace,total:total/pace,
+    return {rows,count,next,outcome,prediction,rate,measured,recent,budget,needed,weeks,work:work/pace,total:total/pace,
       percent:total?Math.floor(100*(total-work)/total+1e-8):0};
   }
   async function commit(state,revision){
@@ -2738,7 +2781,24 @@ const yearPath=(()=>{
       '<progress aria-label="Annual workload completed" max="100" value="'+a.percent+'"></progress><span>'+a.percent+'% · '+a.outcome+'</span>'+
       (a.next?'<span>Next · '+s(title(a.next.id))+'</span>':'')+'</a>';
   }
+  function dock(){
+    const y=destination(),a=analyse(y);
+    const count=a.rows.length;
+    return '<div class="path-dock" data-drop="path"><span class="dock-glyph" aria-hidden="true">＋</span>'+
+      '<strong>Year path</strong><select aria-label="Shelf destination year" data-dock-year>'+yearOptions(y)+'</select>'+
+      '<span class="dock-hint">Drop a book here</span><span class="dock-state">'+
+      (count?count+(count===1?" book":" books")+' · '+(a.prediction?"Finish "+a.prediction:a.outcome):'')+'</span>'+
+      href("#/tracker/year/"+y,"Open path ↗","dock-open")+'</div>';
+  }
+  document.addEventListener("change",e=>{
+    if(!e.target.matches("[data-dock-year]"))return;
+    shelfYear=Number(e.target.value);
+    refresh();
+    document.querySelector("[data-dock-year]")?.focus({preventScroll:true});
+  });
   function refresh(){
+    const target=document.querySelector(".path-dock");
+    if(target)target.outerHTML=dock();
     const strip=document.querySelector(".year-strip");
     if(strip)strip.outerHTML=home();
   }
@@ -2763,16 +2823,16 @@ const yearPath=(()=>{
       measure(a.percent+'% of reading time covered',fmt(a.work)+' h left')+measure('Weekly budget · '+fmt(a.budget)+' h',a.weeks?fmt(a.needed)+' h/wk needed':'Year ended')+
       measure('Projected finish',a.prediction||'—')+'</div>'+
       '<progress aria-label="Annual workload completed" max="100" value="'+a.percent+'"></progress>'+
-      '<p class="year-info">'+(a.recent?'Recent pace covers about '+fmt(a.recent)+' Atlas hours per week. '+(p.history&&a.rate<a.budget*p.speed/100?'This limits your forecast.':''):
-      'Log at least seven days of reading with start dates and pages or finishes to estimate your pace.')+
-      (a.weeks&&a.needed>a.budget?' Allow '+Math.ceil(a.needed*60/p.days)+' minutes per reading day or shorten the path.':'')+'</p>'+
+      '<p class="year-info" aria-live="polite"><b>'+(a.measured?'Your recent pace':'Using your budget')+' · '+fmt(a.rate)+' Atlas h/week</b> '+
+      (a.measured?'Based on dated progress over the last 90 days.':p.history?'Log a start and pages or a finish spanning at least seven days to use your pace.':'Turn on recent pace to use your reading history.')+
+      (a.weeks&&a.needed>a.budget?' Your plan needs '+Math.ceil(a.needed*60/p.days)+' minutes per reading day at the selected speed.':'')+'</p>'+
       '<details class="year-method"><summary>How the forecast works</summary><p>Each book uses the slower end of its difficulty-adjusted range. At 100% speed, one Atlas hour takes one hour. At 125%, it takes 48 minutes. The forecast spreads your weekly time evenly and counts from today or 1 January, whichever is later.</p>'+
-      '<p>Recent pace estimates work covered each week from dated readings over up to 90 days, including breaks and partial progress. When enabled we use the lower of this rate and your budget. Only finishes dated in the selected year count. Current pages reduce this year’s workload. Partial club selections stay separate from full books.</p></details>'+
+      '<p>Recent pace estimates work covered each week from dated readings over up to 90 days, including breaks and partial progress. With recent pace on, dated progress sets the forecast once your history spans seven days. Until then, or when switched off, the forecast uses your weekly budget and speed. Your budget remains a separate target. Only finishes dated in the selected year count. Current pages reduce this year’s workload. Partial club selections stay separate from full books.</p></details>'+
       '<ol class="year-order">'+a.rows.map((r,i)=>{
         const id=r.id,difficulty=scoreLabel("difficulty",data.readings[id].difficulty);
         const eta=r.finish<Date.UTC(10000,0,1)?date(r.finish):"Beyond range";
         const move=(act,icon,label,disabled=false)=>'<button type="button" data-year-action="'+act+'" aria-label="'+s(label+' '+title(id))+'"'+(disabled?' disabled':'')+'>'+icon+'</button>';
-        return '<li data-year-id="'+id+'"><span>'+(i+1)+'</span><a href="'+book(id)+'">'+thumb(id)+'</a><div>'+href(book(id),title(id))+
+        return '<li data-year-id="'+id+'"><span class="path-grip" title="Drag to reorder" aria-hidden="true"><i></i>'+(i+1)+'</span><a class="year-art" href="'+book(id)+'">'+thumb(id)+'</a><div>'+href(book(id),title(id))+
           '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+r.length.pages+(r.length.assumed?" pp assumed":" pp")+'</small></div>'+
           '<div class="year-finish">'+(r.done?'Finished':fmt(r.hours)+' h left'+(r.progress?' · '+Math.floor(r.progress*100)+'%':''))+
           '<small>'+(!r.done&&a.weeks?'By '+eta:'')+'</small></div><div class="year-move">'+move("up","↑","Move up",!i)+move("down","↓","Move down",i===a.rows.length-1)+move("remove","×","Remove")+'</div></li>';
@@ -2780,8 +2840,9 @@ const yearPath=(()=>{
   }
   function view(){
     const route=Number(location.hash.split("/")[3]);
-    const y=Number.isInteger(route)&&route>=1900&&route<=9998?route:selected(),p=get(y);
-    return '<section class="year-room" data-year="'+y+'"><div class="year-head"><h2>My reading path</h2><select aria-label="Path year" data-year-select>'+yearOptions(y)+'</select></div>'+
+    const y=Number.isInteger(route)&&route>=1900&&route<=9998?route:destination(),p=get(y);
+    shelfYear=y;
+    return '<section class="year-room" data-year="'+y+'"><div class="year-head"><h2>My reading path</h2><select aria-label="Path year" data-year-select>'+yearOptions(y)+'</select>'+href("#/tracker/shelf","My shelf ↗","from-shelf")+'</div>'+
       settings(p)+'<form class="year-add"><select aria-label="Choose from" name="source"><option value="all">All timed books</option><option value="future">Future reading</option><option value="owned">Owned</option>'+
       Object.entries(data.lists).map(([id,l])=>'<option value="'+s(id)+'">'+s(l.name)+'</option>').join("")+'</select>'+
       '<input aria-label="Find a path book" name="query" placeholder="Title or author" type="search"><select name="work" aria-label="Book for path">'+options("","all",p)+'</select>'+
@@ -2802,14 +2863,18 @@ const yearPath=(()=>{
     }
     const display=p=>room.querySelector(".year-results").innerHTML=results(y,p);
     budget.oninput=()=>{if(budget.checkValidity()){display(values());msg.textContent="Preview · Save budget to keep these changes.";}};
-    async function change(action,id){
+    async function change(action,id,index){
       if(!budget.reportValidity()||readingSaving)return;
       const p=values(),i=p.ids.indexOf(id);
       if(action==="add"){
         if(!id||i!==-1){msg.textContent="Select another title.";return;}
         p.ids.push(id);
       }else if(i>=0){
-        if(action==="remove")p.ids.splice(i,1);
+        if(action==="drag"){
+          if(index===i||index<0||index>=p.ids.length)return;
+          p.ids.splice(i,1);
+          p.ids.splice(index,0,id);
+        }else if(action==="remove")p.ids.splice(i,1);
         else{const j=i+(action==="up"?-1:1);if(p.ids[j])[p.ids[i],p.ids[j]]=[p.ids[j],p.ids[i]];}
       }
       try{
@@ -2817,10 +2882,21 @@ const yearPath=(()=>{
         if(action==="add")form.elements.query.value="";
         filter();display(p);
         msg.textContent=action==="remove"?"Removed from the path. Your reading history is unchanged.":"Path and budget saved.";
+        if(action==="drag"){
+          const row=room.querySelector('[data-year-id="'+CSS.escape(id)+'"]');
+          row?.classList.add("path-placed");
+          row?.scrollIntoView({block:"nearest"});
+          msg.textContent="Saved at #"+(index+1)+" · "+title(id);
+        }
         if(action==="add")form.elements.query.focus({preventScroll:true});
         if(action==="up"||action==="down")room.querySelector('[data-year-id="'+id+'"] [data-year-action="'+action+'"]')?.focus({preventScroll:true});
       }catch(err){msg.textContent=err.message;}
     }
+    room.addEventListener("pathmove",e=>{
+      const {id,index,revision}=e.detail;
+      if(revision!==readingSnapshots.get("tracker").revision){msg.textContent="The path changed. Please reload.";return;}
+      change("drag",id,index);
+    });
     form.onsubmit=e=>{e.preventDefault();change("add",form.elements.work.value);};
     budget.onsubmit=e=>{e.preventDefault();change("budget","");};
     room.onclick=e=>{
@@ -2828,13 +2904,15 @@ const yearPath=(()=>{
       if(btn)change(btn.dataset.yearAction,btn.closest("li").dataset.yearId);
     };
   }
-  return {analyse,get,selected,yearOptions,save,commit,home,refresh,view,mount};
+  return {analyse,get,selected,dock,destination,yearOptions,save,commit,home,refresh,view,mount};
 })();
 
-/* A separate button layer keeps cover links, carousel buttons and list rows intact. */
+/* Local buttons travel with touch layouts. A desktop layer follows animated hover stacks. */
 const coverBacks=(()=>{
   let dialog,layer,session,frame=0,until=0;
   const visible=new Map();
+  const compact=matchMedia("(any-pointer:coarse), (max-width:900px)");
+  const resize=new ResizeObserver(()=>schedule());
   const bookFor=id=>works.get(id)||readingSnapshots.get("tracker")?.state.holdings?.[id]||readingSnapshots.get("tracker")?.state.future?.[id];
   const control=el=>el.closest(".satellite,.orbit-strip button");
   const inMotion=()=>!matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -2845,6 +2923,7 @@ const coverBacks=(()=>{
   function position(){
     frame=0;
     if(dialog.open)return;
+    if(compact.matches){positionLocal();return;}
     const changes=[];
     for(const [el,btn] of visible){
       if(!el.isConnected){btn.remove();visible.delete(el);continue;}
@@ -2883,23 +2962,81 @@ const coverBacks=(()=>{
     }
     if(performance.now()<until)schedule();
   }
+  // Use the nearest non-interactive container. The cover and control share a
+  // scroll tree, including horizontal reels. No viewport scroll sampling.
+  function localHost(el){
+    const link=el.closest("a,button");
+    let host=link?.parentElement||el.closest(".folio")?.parentElement||el.parentElement;
+    if(host.matches(".moons,.sun"))host=host.parentElement;
+    while(getComputedStyle(host).display==="contents")host=host.parentElement;
+    if(getComputedStyle(host).position==="static")host.classList.add("jacket-host");
+    return host;
+  }
+  function positionLocal(){
+    const changes=[];
+    for(const [el,b] of visible){
+      if(!el.isConnected||!b.isConnected)continue;
+      const host=b.parentElement;
+      const r=el.getBoundingClientRect(),box=host.getBoundingClientRect();
+      let w=r.width,h=r.height;
+      if(!w||!h||!box.width){changes.push([b]);continue;}
+      const style=getComputedStyle(el);
+      if(el.naturalWidth&&style.objectFit==="contain"){
+        const scale=Math.min(w/el.naturalWidth,h/el.naturalHeight);
+        w=el.naturalWidth*scale;
+        h=el.naturalHeight*scale;
+      }
+      const group=el.closest(".collection-art"),index=group&&Array.from(group.children).indexOf(el);
+      const size=w<38?18:w<80?22:29;
+      const inset=w<80?size*.32:size/2+5;
+      const left=r.left-box.left-host.clientLeft+host.scrollLeft+(r.width-w)/2;
+      const top=r.top-box.top-host.clientTop+host.scrollTop+(r.height-h)*(style.objectPosition.endsWith("100%")?1:.5);
+      const x=group?[9,w/2,w-9][index]??w-inset:w-inset;
+      const limit=Math.max(0,host.scrollWidth-size);
+      changes.push([b,Math.max(0,Math.min(limit,left+x-size/2)),Math.max(0,top+inset-size/2),size]);
+    }
+    for(const [b,x,y,size] of changes){
+      b.hidden=!size;
+      if(size)b.style.cssText="left:"+x+"px;top:"+y+"px;--dot:"+size+"px";
+    }
+  }
+  function leave(el){
+    const old=visible.get(el);
+    if(!old)return;
+    resize.unobserve(el);
+    old.remove();
+    visible.delete(el);
+  }
   function enter(el){
     const id=el.dataset.jacket,work=bookFor(id);
     if(!work||visible.has(el))return;
-    const b=document.createElement("button");
-    b.type="button";b.className="jacket-dots";b.dataset.coverOptions=id;
+    const local=compact.matches;
+    const strip=local&&el.closest(".orbit-strip");
+    const b=document.createElement(strip?"span":"button");
+    if(strip){
+      b.setAttribute("role","button");
+      b.tabIndex=0;
+      b.onkeydown=e=>{
+        if(e.key==="Enter"||e.key===" "){e.preventDefault();b.click();}
+      };
+    }else b.type="button";
+    b.className=local?"jacket-dots bound":"jacket-dots";
+    b.dataset.coverOptions=id;
     b.setAttribute("aria-label","Book options for "+work.title);
     b.setAttribute("aria-haspopup","dialog");
     b.title="Turn over · "+work.title;
     b.textContent="•••";b.hidden=true;
-    b.onclick=()=>open(el);
+    b.onclick=e=>{e.preventDefault();e.stopPropagation();open(el);};
     b.onpointerleave=event=>{
       const c=control(el);
       if(c&&!c.contains(event.relatedTarget instanceof Node?event.relatedTarget:null))clearPreview(c.closest(".cosmos"));
       schedule(440);
     };
     visible.set(el,b);
-    layer.append(b);
+    if(local){
+      localHost(el).append(b);
+      resize.observe(el);
+    }else layer.append(b);
   }
   function start(){
     if(!localTracker)return;
@@ -2912,7 +3049,14 @@ const coverBacks=(()=>{
     const observer=new IntersectionObserver(entries=>{
       for(const row of entries){
         if(row.isIntersecting&&row.target.isConnected)enter(row.target);
-        else{visible.get(row.target)?.remove();visible.delete(row.target);}
+        else leave(row.target);
+      }
+      schedule();
+    },{rootMargin:"300px 0px"});
+    compact.addEventListener("change",()=>{
+      for(const el of [...visible.keys()]){
+        leave(el);
+        if(el.isConnected)enter(el);
       }
       schedule();
     });
@@ -2921,7 +3065,7 @@ const coverBacks=(()=>{
       const images=node.matches("[data-jacket]")?[node]:node.querySelectorAll("[data-jacket]");
       for(const el of images){
         if(add)observer.observe(el);
-        else{observer.unobserve(el);visible.get(el)?.remove();visible.delete(el);}
+        else{observer.unobserve(el);leave(el);}
       }
     }
     observe(main,true);
@@ -2934,7 +3078,11 @@ const coverBacks=(()=>{
     }).observe(main,{subtree:true,childList:true});
     new ResizeObserver(()=>schedule()).observe(main);
     for(const type of ["scroll","resize","load","toggle","focusin","focusout","pointerover","pointerout","transitionrun","animationstart"])
-      window.addEventListener(type,e=>schedule(["pointerover","pointerout","transitionrun","animationstart"].includes(e.type)?480:0),{capture:true,passive:true});
+      window.addEventListener(type,e=>{
+        if(compact.matches&&["scroll","pointerover","pointerout","focusin","focusout"].includes(type))return;
+        schedule(["pointerover","pointerout","transitionrun","animationstart"].includes(e.type)?480:0);
+      },{capture:true,passive:true});
+    for(const type of ["transitionend","animationend"])main.addEventListener(type,()=>schedule());
     document.addEventListener("keydown",e=>{
       if(dialog.open||!(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"))return;
       const el=e.target.querySelector?.("[data-jacket]");
