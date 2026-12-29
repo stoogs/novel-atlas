@@ -39,9 +39,9 @@ Choose **Reading** in a personal or club log to put a book above the homepage co
 
 ## Year paths and book covers
 
-Choose **Tracker → Year path** to arrange timed books in order and set your weekly commitment and speed. The forecast uses the slower guide estimate and can cap the projection at your recent reading pace. The homepage shows the current path or next planned year. Dated finishes update the book count and current pages contribute to weighted progress. Ordered paths and their budgets are included in Markdown exports.
+Choose **Tracker → Year path** to arrange timed books in order and set your weekly commitment and speed. From My shelf, drag a cover or the Move grip to the chosen year. Open the path and drag the numbered grip to rearrange titles. Dates use the slower guide estimates and your logged pace across up to 90 days. If progress spans fewer than seven days or recent pace is off, the forecast uses the budget and speed. The homepage shows the current path or next planned year. Dated finishes update the book count and current pages contribute to weighted progress. Ordered paths and their budgets are included in Markdown exports.
 
-Choose **•••** on a jacket to turn it over. On desktop hover over small covers to reveal the dots. Edit your shelf, reading status, WC status, rating and notes, or add to a list or year. Use **Save changes**. Changes are sealed with your existing account records. Reload the other device before continuing there.
+Choose **•••** on a jacket to turn it over. The dots move with touch layouts. On desktop hover over small covers to reveal the dots. Edit your shelf, reading status, WC status, rating and notes, or add to a list or year. Use **Save changes**. Changes are sealed with your existing account records. Reload the other device before continuing there.
 
 ## Privacy and recovery
 
