@@ -59,7 +59,7 @@ const colour = id => palette[Array.from(id).reduce((sum,c)=>sum+c.codePointAt(0)
 const status = work => work.personal ? "Personal" : work.coverStatus === "guide" ? "Guide" : work.disposition === "pending" ? "Pending" : "Indexed";
 const title = id => works.get(id)?.title;
 const guide = id => data.guides[id];
-const readingLength = id => data.readingLengths[id];
+const readingLength = id => ownedEdition.length(id);
 // Reference counts and rounded planning estimates come from the same edition.
 function pageCount(id){
   const length=readingLength(id);
@@ -72,7 +72,9 @@ function pageLabel(id){
 }
 const durationText = length => length.minHours === length.maxHours
   ? length.minHours+" h" : length.minHours+"–"+length.maxHours+" h";
-const lengthText = length => "About "+length.roundedPages.toLocaleString()+" pages · "+durationText(length)+" to read";
+const estimatedPages = length => length.mine ? length.pages.toLocaleString()+" pages" :
+  (length.assumed?"Assuming ":"About ")+length.roundedPages.toLocaleString()+" pages";
+const lengthText = length => estimatedPages(length)+" · "+durationText(length)+" to read";
 const searchable = data.works.map(work => {
   const author = authors.get(work.authorId);
   const g = guide(work.id);
@@ -367,7 +369,7 @@ function results(resetPage=false, moveFocus=false){
     writtenCount+" sourced writing dates. Unknown composition dates appear last." :
     shelf.sort.startsWith("published") ? "A provisional year is an index lead. Undated works appear last." :
     scoreFields.includes(shelf.sort) ? "Reading estimates are available for books with guides. Unassessed books appear last." :
-    shelf.sort==="pages" ? "Lengths are rounded from a reference edition. Unassessed entries appear last." :
+    shelf.sort==="pages" ? "Sorted by your page count when available, otherwise by the reference edition. Unassessed entries appear last." :
     shelf.sort==="duration" ? "Ordered by the slower end of each full-book estimate. Unassessed entries appear last." :
     "Literary country follows the author’s associations. Story setting follows the book.";
   document.getElementById("sort-note").textContent=explanation;
@@ -420,8 +422,8 @@ function readingProfile(id){
 }
 function readingNotes(id){
   const reading=data.readings[id];
-  const length=readingLength(id);
-  const basis=length?'<p class="metadata edition-basis">'+s(length.edition)+' · '+pageLabel(id)+' · '+
+  const length=data.readingLengths[id];
+  const basis=length?'<p class="metadata edition-basis">'+s(length.edition)+' · '+length.pages.toLocaleString()+' pages · '+
     href("#/sources/"+length.source,"Edition source","text-link")+
     ' · '+s(length.minPace+"–"+length.maxPace+" pages/hour. Planning estimate for a first reading.")+'</p>':"";
   return '<p>'+s(reading.note)+'</p>'+basis;
@@ -482,9 +484,9 @@ function bookRoom(id){
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
     (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
   const length=readingLength(id);
-  const editionLink = length ? href("#/sources/"+length.source,"Reference edition · "+pageCount(id),"text-link") : "";
+  const editionLink = length ? href("#/sources/"+length.source,"Reference edition · "+data.readingLengths[id].pages.toLocaleString()+" pages","text-link") : "";
   const estimate = length ? '<div class="reading-estimate">'+
-    (w.kind==="series" ? eyebrow("Full series") : "")+meta("About "+length.roundedPages.toLocaleString()+" pages · "+durationText(length))+'</div>' : "";
+    (w.kind==="series" ? eyebrow("Full series") : "")+meta(ownedEdition.caption(length))+'</div>' : "";
   const mobileEstimate = '<div class="inline-estimate">'+estimate+editionLink+'</div>';
   const editions = data.editions.filter(edition=>edition.work===id);
   const glance='<section class="glance" aria-label="At a glance" tabindex="0"><h2>At a glance</h2>'+
@@ -1731,7 +1733,7 @@ function orbitSlice(ids,n){
 }
 function orbitScene(ids,n,homePage,year,id){
   const w=works.get(id), item=data.club[year]?.find(x=>x.guide===id);
-  const length=item||readingLength(id), level=item||data.readings[id];
+  const length=item?ownedEdition.club(item):readingLength(id), level=item||data.readings[id];
   const heading=homePage?"h1":"h2";
   const label=publicationDate(w);
   const teaser = item?.note ? s(item.note) : invitation(id,true);
