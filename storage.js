@@ -150,8 +150,12 @@ function checkDocument(scope, state) {
     check(object(state.holdings) && Object.keys(state.holdings).length<=known.size+5000);
     for (const [id,item] of Object.entries(state.holdings)) {
       if (known.has(id)) {
-        fields(item,["status"]);
+        check(object(item));
+        const sized=Object.hasOwn(item,"pages");
+        fields(item,sized?["status","pages"]:["status"]);
         check(["owned","buy","unowned"].includes(item.status));
+        if(sized)check(scope==="tracker"&&item.status==="owned"&&!state.personal?.[id]&&
+          Number.isInteger(item.pages)&&item.pages>=1&&item.pages<=999999);
       } else {
         check(/^[a-f0-9]{32}$/.test(id));
         fields(item,["status","title","author"]);

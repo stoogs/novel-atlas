@@ -124,7 +124,7 @@ function fillBadges(body,state) {
   const clubBooks = readingSnapshots.get("club")?.state.books;
   const club = !clubBooks ? "" : clubEntries(id).map(entry =>
     href("#/club/"+entry.year+"/"+entry.id,"WC "+entry.year.slice(-2)+" · "+progressLabel(clubBooks[entry.id]?.status),"read-tag wc")).join("");
-  body.innerHTML = personal+club+holdingForm(id,state.holdings?.[id]?.status)+
+  body.innerHTML = personal+club+holdingForm(id,state.holdings?.[id]?.status)+ownedEdition.button(id)+
     '<span class="tracker-notice" aria-live="polite"></span>';
 }
 
@@ -415,6 +415,7 @@ function fillTracker(body) {
   }
   if (work) {
     body.innerHTML = bookTracker(state.books[work] || emptyBook());
+    if(trackerScope(body)==="tracker")ownedEdition.refreshBook(work);
   } else {
     const tab = body.dataset.trackerTab;
     if(tab==="year"){
@@ -470,14 +471,17 @@ async function applyReadingAction(state, form, submitter) {
       const status = form.closest("[data-tracker-tab]").dataset.trackerTab==="shopping" ? "buy" : "owned";
       if (state.holdings?.[key]?.status==="owned" && status==="buy")
         throw new Error("You already own this book. It’s on My shelf.");
-      (state.holdings ??= {})[key] = {status};
+      if(state.holdings?.[key]?.status!==status)(state.holdings ??= {})[key] = {status};
       break;
     }
     case "hold": {
       const status = submitter?.value ?? fields.get("holding");
       state.holdings ??= {};
       if (!status) delete state.holdings[id];
-      else state.holdings[id] = {...(state.holdings[id] || state.future[id]),status};
+      else {
+        state.holdings[id] = {...(state.holdings[id] || state.future[id]),status};
+        if(status!=="owned")delete state.holdings[id].pages;
+      }
       break;
     }
     case "read": {
@@ -552,7 +556,12 @@ document.addEventListener("submit", async event => {
   if (submitter) submitter.disabled = true;
   try {
     const {revision,state} = structuredClone(readingSnapshots.get(scope));
+    const work=body.closest("[data-work]")?.dataset.work;
+    const previous=work&&state.books[work]&&deskReading(state.books[work])[1].progress?.total;
     await applyReadingAction(state,form,submitter);
+    if(scope==="tracker"&&work&&form.elements.total?.value&&submitter?.name!=="remove"&&
+      (form.elements.status||form.dataset.readingAction==="desk"))
+      ownedEdition.fromLog(state,work,previous??readingLength(work)?.pages);
     if(scope==="tracker")reconcileQueue(state);
     const saved = await trackerRequest(scope,{
       method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision,state}),
@@ -560,12 +569,15 @@ document.addEventListener("submit", async event => {
     readingSnapshots.set(scope,saved);
     yearPath.refresh();
     refreshMarks();
+    const guideId=body.dataset.badges||work;
+    if(guideId&&scope==="tracker")ownedEdition.refreshBook(guideId);
     if(form.dataset.readingAction==="edition"){
       const log=document.querySelector("#book-log");
       // Keep any unsaved journal draft and the existing toggle listener.
       if(log&&location.hash===book(form.dataset.item)){
         render();
         document.querySelector("#book-log").replaceWith(log);
+        ownedEdition.refreshBook(form.dataset.item);
       }
       return;
     }
@@ -625,7 +637,7 @@ function clubShelf(year, books, mode, remaining) {
   const list = data.club[year].map((item,index) => {
     const record = books[item.id];
     const done = record && (record.status === "finished" || recordedFinish(record));
-    return {...item, rank:index+1, done, status:record?.status || "unread"};
+    return {...ownedEdition.club(item), rank:index+1, done, status:record?.status || "unread"};
   });
   if (mode === "az") list.sort((a,b) => a.title.localeCompare(b.title,"en"));
   if (mode === "hours") list.sort((a,b) => a.maxHours-b.maxHours || a.rank-b.rank);
@@ -691,10 +703,10 @@ function clubPage(year, identifier) {
   }
   const index = list.findIndex(item => item.id === identifier);
   if (index<0) return missing();
-  const item = list[index];
+  const item = ownedEdition.club(list[index]);
   const guideLink = item.guide ? href(book(item.guide),
     "Read the full guide →", "button") : "";
-  const facts = '<div class="solo-facts">'+meta([item.scope,'About '+item.roundedPages+' pages',durationText(item)].filter(Boolean).join(' · '))+
+  const facts = '<div class="solo-facts">'+meta([item.scope,ownedEdition.caption(item)].filter(Boolean).join(' · '))+
     meta(scoreLabel('difficulty',item.difficulty)+' · '+scoreLabel('depth',item.depth))+
     href(item.url || "#/sources/"+item.source,"Reference edition","text-link")+'</div>';
   const adjacent = [list[index-1],list[index+1]].map((other,i) => other ?
@@ -707,6 +719,167 @@ function clubPage(year, identifier) {
     '<div class="tracker-body" data-tracker-scope="club">'+unavailableTracker()+'</div>'+
     '<nav class="adjacent" aria-label="Suggested reading order">'+adjacent+'</nav></div></div>'+footer()+'</section>';
 }
+
+/* Private lengths are resolved at read time. Never modify catalogue references. */
+const ownedEdition=(()=>{
+  const snapshot=()=>readingSnapshots.get("tracker");
+  const holding=id=>snapshot()?.state.holdings?.[id];
+  function resize(base,pages){
+    return {...base,pages,roundedPages:Math.max(50,Math.round(pages/50)*50),
+      minHours:Math.ceil(pages/base.maxPace),maxHours:Math.ceil(pages/base.minPace),
+      assumed:false,mine:true,edition:"My edition"};
+  }
+  function length(id){
+    const base=data.readingLengths[id],copy=holding(id);
+    return base&&copy?.status==="owned"&&copy.pages?resize(base,copy.pages):base;
+  }
+  function club(item){
+    const custom=item&&!item.scope&&length(item.guide);
+    return custom?.mine?{...item,...custom}:item;
+  }
+  const caption=l=>(l.mine?"My copy · ":"")+estimatedPages(l)+" · "+durationText(l);
+  function button(id,compact=false){
+    const l=length(id);
+    if(!l||holding(id)?.status!=="owned")return "";
+    const text=compact?pageCount(id):"My edition";
+    return '<button type="button" class="copy-edit" data-edit-copy="'+s(id)+'" aria-haspopup="dialog" aria-label="Edit pages for '+s(title(id))+'">'+
+      '<svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 14l1-4L12 1l3 3-9 9zM10 3l3 3"/></svg>'+s(text)+'</button>';
+  }
+  function progress(state,id){
+    const record=state.books[id];
+    if(!["reading","paused"].includes(record?.status))return;
+    return deskReading(record)[1].progress;
+  }
+  function adjustProgress(state,id,total,page=progress(state,id)?.page){
+    const p=progress(state,id);
+    if(!p)return;
+    if(!Number.isInteger(page)||page<0||page>total)
+      throw new Error("Your bookmark is outside this edition. Enter a page between 0 and "+total+".");
+    Object.assign(p,{total,page});
+  }
+  function storePages(state,id,total){
+    if(state.personal?.[id])state.personal[id].pages=total;
+    else if(total===data.readingLengths[id].pages)delete state.holdings[id].pages;
+    else state.holdings[id].pages=total;
+  }
+  // An explicitly changed total on an active personal reading also edits this copy.
+  function fromLog(state,id,oldTotal){
+    const p=progress(state,id);
+    if(p&&state.holdings?.[id]?.status==="owned"&&data.readingLengths[id]&&p.total!==oldTotal)
+      storePages(state,id,p.total);
+  }
+  function refreshBook(id){
+    const l=length(id);
+    if(!l||main.querySelector("[data-badges]")?.dataset.badges!==id)return;
+    for(const node of main.querySelectorAll(".book .reading-estimate .metadata"))node.textContent=caption(l);
+    const facts=main.querySelector(".club-log .solo-facts .metadata");
+    if(facts){
+      const item=club(Object.values(data.club).flat().find(x=>x.id===facts.closest("[data-work]").dataset.work));
+      if(item)facts.textContent=[item.scope,caption(item)].filter(Boolean).join(" · ");
+    }
+    const summary=main.querySelector(".edition-summary");
+    if(summary){
+      summary.querySelector("strong").textContent=pageCount(id)+" · "+durationText(l)+" to read";
+      const field=summary.querySelector('[name="pages"]');
+      if(field&&field.value===field.defaultValue)field.defaultValue=l.assumed?"":l.pages;
+    }
+    // Update only the saved bookmark fields. Keep unsaved notes and dates intact.
+    const record=snapshot()?.state.books[id],p=progress(snapshot().state,id);
+    for(const form of main.querySelectorAll('#book-log [data-reading-action="read"]')){
+      const f=form.elements;
+      f.total.placeholder=l.pages+" pages";
+      if(p&&form.dataset.item===deskReading(record)[0]){
+        for(const name of ["page","total"]){
+          const field=f[name];
+          if(field.value===field.defaultValue)field.value=field.defaultValue=p[name];
+        }
+      }
+    }
+  }
+  function updateViews(id,state){
+    refreshBook(id);
+    refreshBadges();
+    readingShelf.updateCopy(id,state);
+    yearPath.refresh();
+    main.querySelector(".year-room")?.dispatchEvent(new Event("editionchange"));
+    for(const el of main.querySelectorAll(".cosmos")){
+      if(el.dataset.centre!==id)continue;
+      const spans=el.querySelectorAll(".focus-copy .orbit-meta span");
+      if(spans.length>=2){spans[0].textContent=pageCount(id);spans[1].textContent=durationText(length(id));}
+    }
+    main.querySelector('[data-edit-copy="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+  }
+  let dialog;
+  function open(id,trigger){
+    const before=snapshot(),base=data.readingLengths[id],l=length(id);
+    if(!l||holding(id)?.status!=="owned"||dialog?.open)return;
+    const personal=before.state.personal?.[id],p=progress(before.state,id);
+    const panel=dialog=document.createElement("dialog");
+    panel.className="copy-editor";
+    panel.setAttribute("aria-labelledby","copy-title");
+    const start=p?.total??(l.assumed?"":l.pages);
+    const plans=Object.keys(before.state.plans||{}).filter(y=>before.state.plans[y].ids.includes(id));
+    panel.innerHTML='<form><header><img src="'+s(data.covers[id].asset)+'" alt=""><div><small>My edition</small><h2 id="copy-title">'+s(title(id))+'</h2>'+
+      '<p>'+s(works.get(id).author)+'</p></div></header>'+
+      '<div class="copy-fields"><label>Pages in my copy<input name="pages" type="number" step="1" inputmode="numeric" min="1" max="999999" required value="'+start+'"></label>'+
+      (p?'<label>Current page<input name="page" type="number" step="1" inputmode="numeric" min="0" required value="'+p.page+'"></label>':"")+'</div>'+
+      (personal?"":'<button type="button" data-reset-copy>Use reference edition · '+base.pages.toLocaleString()+' pages</button>')+
+      '<output aria-live="polite"></output><p class="copy-message" role="alert"></p>'+
+      '<footer><button type="button" data-cancel-copy>Cancel</button><button type="submit" class="button">Save edition</button></footer></form>';
+    const form=panel.querySelector("form"),f=form.elements,out=form.querySelector("output");
+    const message=form.querySelector(".copy-message"),submit=form.querySelector("[type=submit]");
+    function preview(){
+      const total=f.pages.valueAsNumber,page=p?f.page.valueAsNumber:0;
+      message.textContent="";
+      out.replaceChildren();
+      if(!f.pages.validity.valid)return;
+      if(p&&(!f.page.validity.valid||page>total)){
+        message.textContent="Enter a current page between 0 and "+total+" to keep your place.";
+        return;
+      }
+      const next=resize(base,total),pct=Math.floor(100*page/total);
+      const delta=next.maxHours-l.maxHours;
+      const left=total-page,remaining=Math.ceil(next.maxHours*left/total);
+      out.innerHTML='<div><strong>'+durationText(next)+'</strong><span>Full book'+(delta?' · '+Math.abs(delta)+' h '+(delta<0?"less":"more")+' at the slower pace':"")+'</span></div>'+
+        (p?'<progress value="'+page+'" max="'+total+'" aria-label="Preview progress"></progress><div><b>'+pct+'% read</b><span>'+left.toLocaleString()+' pages left'+(left?' · ~'+remaining+' h':'')+'</span></div>':"")+
+        (plans.length?'<p>Updates your reading path for '+s(plans.join(", "))+'.</p>':"");
+    }
+    form.oninput=preview;
+    form.querySelector("[data-reset-copy]")?.addEventListener("click",()=>{f.pages.value=base.pages;preview();});
+    form.querySelector("[data-cancel-copy]").onclick=()=>panel.close();
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(submit.disabled)return;
+      try{
+        if(snapshot().revision!==before.revision)throw new Error("Your shelf changed. Reopen this edition to see the latest count.");
+        const state=structuredClone(before.state),total=f.pages.valueAsNumber;
+        adjustProgress(state,id,total,p?f.page.valueAsNumber:undefined);
+        storePages(state,id,total);
+        submit.disabled=true;
+        form.querySelector("[data-cancel-copy]").disabled=true;
+        await yearPath.commit(state,before.revision);
+        panel.close();
+        if(trigger.isConnected){
+          updateViews(id,snapshot().state);
+          shelfActions.notify("Edition saved · "+pageCount(id)+" · "+durationText(length(id)));
+        }
+      }catch(error){message.textContent=error.message;}
+      finally{submit.disabled=false;form.querySelector("[data-cancel-copy]").disabled=false;}
+    };
+    panel.oncancel=e=>{if(submit.disabled)e.preventDefault();};
+    panel.onclose=()=>panel.remove();
+    document.body.append(panel);
+    preview();
+    panel.showModal();
+    f.pages.focus();f.pages.select();
+  }
+  document.addEventListener("click",e=>{
+    const button=e.target.closest("[data-edit-copy]");
+    if(button)open(button.dataset.editCopy,button);
+  });
+  window.addEventListener("hashchange",()=>dialog?.close());
+  return {length,club,button,caption,adjustProgress,fromLog,refreshBook};
+})();
 
 /* The reading shelf is a view. A change of reading status never changes ownership. */
 const readingShelf=(()=>{
@@ -756,7 +929,7 @@ const readingShelf=(()=>{
       '<button type="submit">Save</button><button type="button" data-cancel-page>Cancel</button><small role="alert"></small></form>';
     return '<div class="shelf-caption right-leaf"><span class="leaf-label">'+(status==="paused"?"Paused":"Reading")+'</span>'+
       '<h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+meter+
-      href(book(id),"Open book ↗","leaf-open")+'</div>';
+      ownedEdition.button(id)+href(book(id),"Open book ↗","leaf-open")+'</div>';
   }
   function card(key,item,index){
     const {id,owned,finish}=item;
@@ -764,7 +937,7 @@ const readingShelf=(()=>{
     const symbol=key==="finished"||key==="future"?
       '<span class="shelf-symbol" role="img" aria-label="'+(key==="finished"?"Completed":"Awaiting reading")+'">'+icon(key)+'</span>':"";
     const art='<div class="shelf-art"><a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>'+symbol+'</div>';
-    const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+pageLabel(id)+'</div>';
+    const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+(ownedEdition.button(id,true)||pageLabel(id))+'</div>';
     const remove=owned?'<form data-reading-action="hold" data-item="'+s(id)+'"><button type="submit" class="holding-link" value="" aria-label="Remove '+s(item.title)+' from owned books" title="Remove ownership">×</button></form>':"";
     return '<li data-shelf-book="'+s(id)+'">'+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
       '<div class="shelf-foot"><button type="button" class="shelf-grip" aria-label="Move '+s(item.title)+'" title="Drag or choose where to move this book">'+
@@ -807,7 +980,18 @@ const readingShelf=(()=>{
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
   });
-  return {view,update,labels,icon};
+  function updateCopy(id,state){
+    const row=main.querySelector('[data-shelf-book="'+CSS.escape(id)+'"]');
+    if(!row)return;
+    const key=row.closest("[data-shelf-group]").dataset.shelfGroup;
+    const items=groups(state).find(([name])=>name===key)?.[1];
+    const index=items?.findIndex(x=>x.id===id);
+    if(!(index>=0))return;
+    if(key==="future"&&!state.futureOrder){
+      row.parentElement.innerHTML=items.map((item,i)=>card(key,item,i)).join("");
+    }else row.outerHTML=card(key,items[index],index);
+  }
+  return {view,update,updateCopy,labels,icon};
 })();
 
 /* Shelf gestures, progress and keyboard moves all commit through the same revision check. */
@@ -982,8 +1166,10 @@ const shelfActions=(()=>{
       const record=state.books[id],[key,read]=deskReading(record);
       fields.set("goal",read.progress?.goal||"");
       const item=key?read:{start:localDate(),finish:"",completed:false,rating:null};
+      const previous=read.progress?.total??readingLength(id)?.pages;
       Object.assign(item,readPlan(fields,id,item.start));
       record.reads[key||newId()]=item;
+      ownedEdition.fromLog(state,id,previous);
       return state;
     },"Page "+page+" of "+total+" saved",false);
   });
@@ -1219,7 +1405,7 @@ const personalBooks=(()=>{
       alphabetic.push({work,text:normal([title,author,isbn,work.kind].join(" "))});
       const pages=item.pages||300,[slow,fast]=[[24,30],[18,23],[13,18]][difficulty-1];
       data.readings[id]={difficulty,effort:pages<225?1:pages>475?3:2};
-      data.readingLengths[id]={pages,assumed:!item.pages,roundedPages:Math.max(50,Math.round(pages/50)*50),
+      data.readingLengths[id]={pages,mine:!!item.pages,assumed:!item.pages,roundedPages:Math.max(50,Math.round(pages/50)*50),
         minHours:Math.ceil(pages/fast),maxHours:Math.ceil(pages/slow),minPace:slow,maxPace:fast};
       data.covers[id]={asset:item.cover||jacket(item),credit:item.cover?"Personal edition":"Atlas · Personal edition"};
     }
@@ -1274,6 +1460,7 @@ const personalBooks=(()=>{
         !confirm("Keep the existing guide attached to this corrected title and author? Cancel to keep the previous details."))throw new Error("Details unchanged.");
       item.guideText=prior.guideText;
     }
+    if(prior&&prior.pages!==item.pages)ownedEdition.adjustProgress(state,target,item.pages||300);
     (state.personal??={})[target]=item;
     return target;
   }
@@ -1775,6 +1962,7 @@ const readingArchive=(()=>{
       entry(link(id));
       if(works.get(id).author)add("Author",works.get(id).author);
       if(tracker.holdings?.[id])add("Shelf",holdingLabels[tracker.holdings[id].status]);
+      if(tracker.holdings?.[id]?.pages)add("My edition pages",tracker.holdings[id].pages);
       if(tracker.books[id])record(tracker.books[id]);
     }
     section(1);
@@ -1922,6 +2110,11 @@ const readingArchive=(()=>{
           require(!tracker.books[id]&&!tracker.holdings?.[id]);
           get("Author","");
           if(has("Shelf"))(tracker.holdings??={})[id]={status:choice(holdingLabels,"Shelf")};
+          if(has("My edition pages")){
+            const pages=get("My edition pages");
+            require(tracker.holdings?.[id]?.status==="owned"&&/^[1-9]\d{0,5}$/.test(pages));
+            tracker.holdings[id].pages=Number(pages);
+          }
           if(has("Status"))tracker.books[id]=record();
           require(tracker.books[id]||tracker.holdings?.[id]);
         }else if(n===1){
@@ -2045,7 +2238,11 @@ const readingArchive=(()=>{
       }
     }
     for(const [id,hold] of Object.entries(imported.holdings||{})){
-      (state.holdings??={})[id]??=hold;
+      const kept=(state.holdings??={})[id]??=hold;
+      if(kept.status==="owned"&&hold.pages&&!kept.pages){
+        const record=state.books[id],p=record&&deskReading(record)[1].progress;
+        if(!p||p.total===hold.pages)kept.pages=hold.pages;
+      }
     }
   }
   function combine(current,incoming){
@@ -2430,7 +2627,7 @@ function journalBooks(){
     const w=works.get(guideId);
     if(!w)return null;
     return {scope,id,record,guideId,w,name:item?.title||w.title,author:w.author||item?.author||"",
-      label:item?"WC "+item.year.slice(2):"Personal",length:item||readingLength(id),
+      label:item?"WC "+item.year.slice(2):"Personal",length:item?ownedEdition.club(item):readingLength(id),
       url:item?"#/club/"+item.year+"/"+id:book(id)};
   }).filter(Boolean));
 }
@@ -2441,7 +2638,7 @@ function planFields(p={},hint="Atlas edition"){
 }
 function readPlan(fields,work,start){
   if(!fields.get("page")&&!fields.get("total")&&!fields.get("goal"))return {};
-  const length=readingLength(work)||Object.values(data.club).flat().find(x=>x.id===work);
+  const length=readingLength(work)||ownedEdition.club(Object.values(data.club).flat().find(x=>x.id===work));
   const page=Number(fields.get("page")), total=Number(fields.get("total")||length?.pages), goal=fields.get("goal");
   if(!Number.isInteger(total)||total<1||total>999999||!Number.isInteger(page)||page<0||page>total)
     throw new Error("Check your edition’s page count. The current page must fall between zero and the total.");
@@ -2720,11 +2917,14 @@ const yearPath=(()=>{
         if(!r.start||end<from||start>now||end>now||end<start)continue;
         const share=r.finish?1:r.progress?r.progress.page/r.progress.total:0;
         if(!share)continue;
-        const key=[b.guideId,r.start,r.finish,b.length.pages].join("/");
+        // Past readings with a recorded total keep their original pace contribution.
+        const recorded=r.finish&&r.progress?.total;
+        const hours=recorded?Math.ceil(recorded/b.length.minPace):b.length.maxHours;
+        const key=[b.guideId,r.start,r.finish,recorded||b.length.pages].join("/");
         if(seen.has(key))continue;
         seen.add(key);
         first=Math.min(first,Math.max(from,start));
-        work+=share*b.length.maxHours*(end-Math.max(from,start)+day)/(end-start+day);
+        work+=share*hours*(end-Math.max(from,start)+day)/(end-start+day);
       }
     }
     const span=(now-first)/day+1;
@@ -2834,7 +3034,7 @@ const yearPath=(()=>{
         const eta=r.finish<Date.UTC(10000,0,1)?date(r.finish):"Beyond range";
         const move=(act,icon,label,disabled=false)=>'<button type="button" data-year-action="'+act+'" aria-label="'+s(label+' '+title(id))+'"'+(disabled?' disabled':'')+'>'+icon+'</button>';
         return '<li data-year-id="'+id+'"><span class="path-grip" title="Drag to reorder" aria-hidden="true"><i></i>'+(i+1)+'</span><a class="year-art" href="'+book(id)+'">'+thumb(id)+'</a><div>'+href(book(id),title(id))+
-          '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+r.length.pages+(r.length.assumed?" pp assumed":" pp")+'</small></div>'+
+          '<small>'+s(works.get(id).author)+' · '+difficulty+' · '+(ownedEdition.button(id,true)||r.length.pages+(r.length.assumed?" pp assumed":" pp"))+'</small></div>'+
           '<div class="year-finish">'+(r.done?'Finished':fmt(r.hours)+' h left'+(r.progress?' · '+Math.floor(r.progress*100)+'%':''))+
           '<small>'+(!r.done&&a.weeks?'By '+eta:'')+'</small></div><div class="year-move">'+move("up","↑","Move up",!i)+move("down","↓","Move down",i===a.rows.length-1)+move("remove","×","Remove")+'</div></li>';
       }).join("")+'</ol>';
@@ -2863,6 +3063,9 @@ const yearPath=(()=>{
       return {minutes:+f.minutes.value,days:+f.days.value,speed:+f.speed.value,history:f.history.checked,ids:[...get(y).ids]};
     }
     const display=p=>room.querySelector(".year-results").innerHTML=results(y,p);
+    room.addEventListener("editionchange",()=>{
+      display(budget.checkValidity()?values():get(y));
+    });
     budget.oninput=()=>{if(budget.checkValidity()){display(values());msg.textContent="Preview · Save budget to keep these changes.";}};
     async function change(action,id,index){
       if(!budget.reportValidity()||readingSaving)return;
@@ -3281,6 +3484,7 @@ const coverBacks=(()=>{
   }
   function refresh(id,saved){
     refreshMarks();refreshBadges();
+    ownedEdition.refreshBook(id);
     for(const el of main.querySelectorAll(".cosmos")){
       const k=el.dataset.centre;
       el.querySelector(".orbit-marks").innerHTML=orbitMarks(el,k);
