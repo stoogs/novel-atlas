@@ -811,7 +811,7 @@ const readingShelf=(()=>{
 })();
 
 /* Shelf gestures, progress and keyboard moves all commit through the same revision check. */
-(()=>{
+const shelfActions=(()=>{
   const {labels,icon}=readingShelf;
   const snapshot=()=>readingSnapshots.get("tracker");
   const bookNode=id=>document.querySelector('[data-shelf-book="'+CSS.escape(id)+'"]');
@@ -1153,6 +1153,7 @@ const readingShelf=(()=>{
   });
   window.addEventListener("blur",cancel);
   window.addEventListener("hashchange",()=>{cancel();dialog?.close();toast?.remove();});
+  return {notify};
 })();
 
 /* Private editions and their guide links are projected only in this reader. */
@@ -3282,7 +3283,7 @@ const coverBacks=(()=>{
     refreshMarks();refreshBadges();
     for(const el of main.querySelectorAll(".cosmos")){
       const k=el.dataset.centre;
-      el.querySelector(".orbit-marks").innerHTML=coverMark(k)+quickFuture(k);
+      el.querySelector(".orbit-marks").innerHTML=orbitMarks(el,k);
       clearPreview(el);
     }
     if(!active){
@@ -3324,5 +3325,5 @@ const coverBacks=(()=>{
       if(active==="lists"&&!location.hash.split("/")[2])main.innerHTML=listDirectory();
     }
   }
-  return {start,changeStatus};
+  return {start,changeStatus,refresh};
 })();
