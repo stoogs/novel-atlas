@@ -2911,6 +2911,22 @@ const yearPath=(()=>{
 const coverBacks=(()=>{
   let dialog,layer,session,frame=0,until=0;
   const visible=new Map();
+  // Desktop dots are siblings of the main page. Treat them as part of the
+  // hovered link and keep the hit area still even mid-transition.
+  let held;
+  function releaseDot(){
+    if(!held)return;
+    held.link?.classList.remove("jacket-over");
+    held=null;
+    schedule(480);
+  }
+  function holdDot(el){
+    releaseDot();
+    if(dialog.open)return;
+    const link=el.closest("a");
+    link?.classList.add("jacket-over");
+    held={el,link};
+  }
   const compact=matchMedia("(any-pointer:coarse), (max-width:900px)");
   const resize=new ResizeObserver(()=>schedule());
   const bookFor=id=>works.get(id)||readingSnapshots.get("tracker")?.state.holdings?.[id]||readingSnapshots.get("tracker")?.state.future?.[id];
@@ -2920,13 +2936,29 @@ const coverBacks=(()=>{
     until=Math.max(until,performance.now()+ms);
     if(!frame)frame=requestAnimationFrame(position);
   }
+  // A tilted jacket's bounding box includes empty corners. Project inset
+  // points from the fitted image into the deck, starting on its exposed edge.
+  function galleryCorners(el,rect,inset){
+    const card=el.closest(".satellite,.focus-art");
+    if(!card?.closest(".fan")||!el.naturalWidth||!rect.width)return [];
+    const matrix=new DOMMatrixReadOnly(getComputedStyle(card).transform);
+    const fit=Math.min(el.clientWidth/el.naturalWidth,el.clientHeight/el.naturalHeight);
+    const gap=inset/Math.hypot(matrix.a,matrix.b);
+    const dx=Math.max(0,el.naturalWidth*fit/2-gap)*(Number(card.dataset.slot)<0?-1:1);
+    const dy=Math.max(0,el.naturalHeight*fit/2-gap);
+    return [[dx,-dy],[-dx,-dy],[dx,dy],[-dx,dy]].map(([x,y])=>[
+      rect.left+rect.width/2+matrix.a*x+matrix.c*y,
+      rect.top+rect.height/2+matrix.b*x+matrix.d*y
+    ]);
+  }
   function position(){
     frame=0;
     if(dialog.open)return;
     if(compact.matches){positionLocal();return;}
     const changes=[];
     for(const [el,btn] of visible){
-      if(!el.isConnected){btn.remove();visible.delete(el);continue;}
+      if(!el.isConnected){leave(el);continue;}
+      if(held?.el===el)continue;
       const r=el.getBoundingClientRect();
       let w=r.width,h=r.height;
       if(el.naturalWidth&&getComputedStyle(el).objectFit==="contain"){
@@ -2938,7 +2970,7 @@ const coverBacks=(()=>{
       const offset=small?size*.28:size/2+5,left=right-w;
       let show=false,x=0,y=0;
       const cluster=el.closest(".collection-art");
-      const places=[[right-offset,top+offset],[left+offset,top+offset],[right-offset,top+h-offset],[left+offset,top+h-offset]];
+      const places=[...galleryCorners(el,r,offset),[right-offset,top+offset],[left+offset,top+offset],[right-offset,top+h-offset],[left+offset,top+h-offset]];
       if(cluster){
         const index=Array.from(cluster.children).indexOf(el);
         places.unshift([index===0?left+7:index===1?left+w/2:right-7,top+10]);
@@ -2975,7 +3007,7 @@ const coverBacks=(()=>{
   function positionLocal(){
     const changes=[];
     for(const [el,b] of visible){
-      if(!el.isConnected||!b.isConnected)continue;
+      if(!el.isConnected||!b.isConnected||held?.el===el)continue;
       const host=b.parentElement;
       const r=el.getBoundingClientRect(),box=host.getBoundingClientRect();
       let w=r.width,h=r.height;
@@ -3003,6 +3035,7 @@ const coverBacks=(()=>{
   function leave(el){
     const old=visible.get(el);
     if(!old)return;
+    if(held?.el===el)releaseDot();
     resize.unobserve(el);
     old.remove();
     visible.delete(el);
@@ -3027,7 +3060,9 @@ const coverBacks=(()=>{
     b.title="Turn over · "+work.title;
     b.textContent="•••";b.hidden=true;
     b.onclick=e=>{e.preventDefault();e.stopPropagation();open(el);};
+    b.onpointerenter=event=>{if(event.pointerType==="mouse")holdDot(el);};
     b.onpointerleave=event=>{
+      if(held?.el===el)releaseDot();
       const c=control(el);
       if(c&&!c.contains(event.relatedTarget instanceof Node?event.relatedTarget:null))clearPreview(c.closest(".cosmos"));
       schedule(440);
@@ -3079,6 +3114,7 @@ const coverBacks=(()=>{
     new ResizeObserver(()=>schedule()).observe(main);
     for(const type of ["scroll","resize","load","toggle","focusin","focusout","pointerover","pointerout","transitionrun","animationstart"])
       window.addEventListener(type,e=>{
+        if(type==="scroll"||type==="resize")releaseDot();
         if(compact.matches&&["scroll","pointerover","pointerout","focusin","focusout"].includes(type))return;
         schedule(["pointerover","pointerout","transitionrun","animationstart"].includes(e.type)?480:0);
       },{capture:true,passive:true});
@@ -3148,6 +3184,7 @@ const coverBacks=(()=>{
       (!manual?'<label>Quick journal note<textarea name="note" rows="2" maxlength="24000" placeholder="Optional · saved with today’s date"></textarea></label>':'')+
       '<p class="back-message" role="status"></p><div class="back-footer">'+(!manual?href(book(id),"Open book ↗","text-link"):'')+
       '<button class="button" type="submit">Save changes</button></div></form>';
+    releaseDot();
     dialog.showModal();
     dialog.scrollTop=0;
     flip(el);
