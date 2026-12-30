@@ -334,7 +334,7 @@ function trackerRows(state, tab) {
     : "";
   return entries.length ? guidance+orbitOption(entries.map(x=>x.id),trackerTabs[tab])+'<ol class="tracker-list">'+entries.map((item,index) => {
     const last = Object.values(item.record?.reads || {}).at(-1);
-    const tags = [item.record ? readingStatus[item.record.status] : "Added by you",
+    const tags = [pageCount(item.id),item.record ? readingStatus[item.record.status] : "Added by you",
       !future && holdingLabels[state.holdings?.[item.id]?.status],
       last?.start ? "Started "+last.start : "", last?.finish ? "Finished "+last.finish : "",
       last?.rating ? last.rating.toFixed(1)+" / 5" : ""].filter(Boolean);
@@ -637,7 +637,7 @@ function clubShelf(year, books, mode, remaining) {
     '<div class="club-caption"><div class="club-line"><span class="status-dot '+item.status+'">'+
     readingStatus[item.status]+'</span><span>'+durationText(item)+'</span></div>'+
     '<h3>'+s(item.title)+'</h3></div></a><div class="club-info"><div class="metadata">'+byline(works.get(item.guide))+
-    (item.scope?' · '+s(item.scope):'')+'</div>'+
+    (item.scope?' · '+s(item.scope):'')+' · '+pageLabel(item.guide)+'</div>'+
     '<div class="attributes">'+s(scoreLabel("difficulty",item.difficulty))+' · '+s(scoreLabel("depth",item.depth))+'</div>'+
     '<p class="club-note">'+s(item.note)+'</p><div class="club-guide">'+href(book(item.guide),"Reading guide →","text-link")+
     href("#/club/"+year+"/"+item.id,"Journal","text-link")+'</div>'+tagsFor(works.get(item.guide))+'</div></li>').join("");
@@ -747,7 +747,7 @@ const readingShelf=(()=>{
     const length=readingLength(id);
     const total=p?.total??(length?.assumed?"":length?.pages||"");
     const meter='<div class="leaf-progress">'+(p?'<progress aria-label="Pages read" value="'+p.page+'" max="'+p.total+'"></progress>':
-      '<small>'+(read.start?"Started "+s(read.start):length?durationText(length)+" to read":"Start a reading log")+'</small>')+
+      '<small>'+(read.start?"Started "+s(read.start):length?durationText(length)+" to read":"Start a reading log")+(total?" · "+pageCount(id):"")+'</small>')+
       '<button class="edit-page" type="button" aria-expanded="false" aria-label="Update page for '+s(item.title)+'">'+
       (p?'p. '+p.page.toLocaleString()+' of '+p.total.toLocaleString():'Set page')+' <span aria-hidden="true">✎</span></button></div>'+
       '<form class="leaf-editor" hidden data-item="'+s(id)+'"><div>'+
@@ -764,7 +764,7 @@ const readingShelf=(()=>{
     const symbol=key==="finished"||key==="future"?
       '<span class="shelf-symbol" role="img" aria-label="'+(key==="finished"?"Completed":"Awaiting reading")+'">'+icon(key)+'</span>':"";
     const art='<div class="shelf-art"><a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>'+symbol+'</div>';
-    const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div></div>';
+    const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+pageLabel(id)+'</div>';
     const remove=owned?'<form data-reading-action="hold" data-item="'+s(id)+'"><button type="submit" class="holding-link" value="" aria-label="Remove '+s(item.title)+' from owned books" title="Remove ownership">×</button></form>':"";
     return '<li data-shelf-book="'+s(id)+'">'+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
       '<div class="shelf-foot"><button type="button" class="shelf-grip" aria-label="Move '+s(item.title)+'" title="Drag or choose where to move this book">'+

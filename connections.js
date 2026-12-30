@@ -16,7 +16,7 @@ function clubLogs(w){
 }
 function catalogueTile(w,detail,view){
   const path=book(w.id);
-  const caption='<div class="metadata">'+byline(w)+' · '+status(w)+'</div>';
+  const caption='<div class="metadata">'+byline(w)+' · '+status(w)+(readingLength(w.id)&&!["pages","duration"].includes(shelf.sort)?' · '+pageLabel(w.id):"")+'</div>';
   if(view==="grid") return '<article class="tile"><a class="card" href="'+path+'">'+coverMark(w.id)+folio(w.id)+
     '<div class="card-body"><b>'+s(w.title)+'</b></div></a>'+caption+(detail?meta(detail):"")+tagsFor(w)+'</article>';
   return '<li><a class="row-book" href="'+path+'"><span>'+coverMark(w.id)+thumb(w.id)+'</span><span class="list-title">'+s(w.title)+
@@ -27,7 +27,7 @@ function listRow(w,key){
   const time=sec==null?"":'<a class="timecode" href="https://www.youtube.com/watch?v='+list.video+'&amp;t='+sec+
     's" target="_blank" rel="noreferrer">'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,"0")+' ↗</a>';
   return '<li class="title-row"><div>'+coverMark(w.id)+thumb(w.id)+'</div><div class="row-copy">'+href(book(w.id),w.title,"row-title")+
-    '<div class="metadata">'+byline(w)+' · '+(publicationDate(w)?s(publicationDate(w))+' · ':"")+(guide(w.id) ? durationText(readingLength(w.id))+" · Full guide" : w.personal ? durationText(readingLength(w.id))+" · Personal book" : "Index entry")+
+    '<div class="metadata">'+byline(w)+' · '+(publicationDate(w)?s(publicationDate(w))+' · ':"")+(readingLength(w.id)?pageLabel(w.id)+" · ":"")+(guide(w.id) ? durationText(readingLength(w.id))+" · Full guide" : w.personal ? durationText(readingLength(w.id))+" · Personal book" : "Index entry")+
     '</div>'+tagsFor(w)+'</div><div class="row-actions">'+time+clubLogs(w)+'</div></li>';
 }
 
