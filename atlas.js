@@ -60,6 +60,16 @@ const status = work => work.personal ? "Personal" : work.coverStatus === "guide"
 const title = id => works.get(id)?.title;
 const guide = id => data.guides[id];
 const readingLength = id => data.readingLengths[id];
+// Reference counts and rounded planning estimates come from the same edition.
+function pageCount(id){
+  const length=readingLength(id);
+  if(!length)return "";
+  const approx=length.edition?.includes("approximate")?"≈":"";
+  return approx+length.pages.toLocaleString()+" pages"+(length.assumed?" assumed":works.get(id)?.kind==="series"?" total":"");
+}
+function pageLabel(id){
+  return readingLength(id)?'<span class="page-count">'+s(pageCount(id))+'</span>':"";
+}
 const durationText = length => length.minHours === length.maxHours
   ? length.minHours+" h" : length.minHours+"–"+length.maxHours+" h";
 const lengthText = length => "About "+length.roundedPages.toLocaleString()+" pages · "+durationText(length)+" to read";
@@ -96,7 +106,7 @@ function authorTree(groups) {
     '<details'+(groups.length <= 3 ? ' open' : '')+'><summary>'+
     s(books[0].personal ? books[0].author||"Personal book" : authors.get(id)?.name || "Collective work")+' <small>'+books.length+'</small></summary>'+
     (authors.has(id) ? href(person(id),"Author profile","text-link") : '')+
-    '<ul>'+books.map(work => '<li>'+thumb(work.id)+href(book(work.id),work.title)+tagsFor(work)+'</li>').join("")+'</ul></details>'
+    '<ul>'+books.map(work => '<li>'+thumb(work.id)+href(book(work.id),work.title)+pageLabel(work.id)+tagsFor(work)+'</li>').join("")+'</ul></details>'
   ).join("")+'</div>';
 }
 
@@ -233,7 +243,7 @@ function shelfLanding(){
 function discoveryTiles(items,filtered=false,canShuffle=true){
   const tiles=items.map((id,i)=>'<article class="pick"><a href="'+book(id)+'">'+coverMark(id)+
     '<div class="pick-art">'+folio(id)+'</div><h3>'+s(title(id))+'</h3></a>'+
-    '<div class="metadata">'+byline(works.get(id))+' · '+durationText(readingLength(id))+'</div>'+
+    '<div class="metadata">'+byline(works.get(id))+' · '+pageLabel(id)+' · '+durationText(readingLength(id))+'</div>'+
     '<p>'+invitation(id,true)+'</p><button class="peek" data-peek="'+i+'"'+(filtered?' data-match-id="'+id+'"':"")+'>Preview ↑</button></article>').join("");
   const heading=filtered?(items.length?items.length+" to explore":"No matching books"):"Twelve to explore";
   return '<div class="draw-head"><h2>'+heading+'</h2>'+href("#/library","Browse all novels","text-link")+'</div>'+
@@ -411,7 +421,7 @@ function readingProfile(id){
 function readingNotes(id){
   const reading=data.readings[id];
   const length=readingLength(id);
-  const basis=length?'<p class="metadata edition-basis">'+s(length.edition)+'. '+
+  const basis=length?'<p class="metadata edition-basis">'+s(length.edition)+' · '+pageLabel(id)+' · '+
     href("#/sources/"+length.source,"Edition source","text-link")+
     ' · '+s(length.minPace+"–"+length.maxPace+" pages/hour. Planning estimate for a first reading.")+'</p>':"";
   return '<p>'+s(reading.note)+'</p>'+basis;
@@ -472,7 +482,7 @@ function bookRoom(id){
     '<div class="book-meta metadata">'+status(w)+' · '+s(w.kind)+'</div>'+metadataLinks+'<p class="invite">'+(w.note?s(w.note):"This entry is available in the catalogue. Its reading guide is pending.")+'</p>'+
     (w.raw!==w.title ? meta("Listed as "+w.raw) : "")+(cover?'<aside class="mobile-jacket">'+coverMark(id)+folio(id)+jacketCredit+'</aside>':"")+workIndexDetails(w)+log+groupNotes+footer()+'</section></article>';
   const length=readingLength(id);
-  const editionLink = length ? href("#/sources/"+length.source,"Reference edition","text-link") : "";
+  const editionLink = length ? href("#/sources/"+length.source,"Reference edition · "+pageCount(id),"text-link") : "";
   const estimate = length ? '<div class="reading-estimate">'+
     (w.kind==="series" ? eyebrow("Full series") : "")+meta("About "+length.roundedPages.toLocaleString()+" pages · "+durationText(length))+'</div>' : "";
   const mobileEstimate = '<div class="inline-estimate">'+estimate+editionLink+'</div>';
@@ -609,6 +619,7 @@ function render(initial=false){
   for(const detail of main.querySelectorAll("details:not(.spoiler)")){
     if(opened.includes(detail.firstElementChild.textContent)) detail.open=true;
   }
+  compareTray.mount();
   restoreOrbits();
   mountArt();
   syncTrackerPage();
@@ -757,7 +768,7 @@ function showQuickSearch() {
   const groups = byAuthor(hits.slice(0,8));
   quickResults.innerHTML = groups.map(([id,books]) =>
     '<section><p>'+ (authors.has(id) ? href(person(id),authors.get(id).name) : byline(books[0])) +'</p><ul>'+
-    books.map(work => '<li>'+href(book(work.id),work.title)+'</li>').join("")+'</ul></section>'
+    books.map(work => '<li>'+href(book(work.id),work.title)+pageLabel(work.id)+'</li>').join("")+'</ul></section>'
   ).join("")+ (query && !hits.length ? '<p class="metadata">No matching titles or authors.</p>' : '')+
     '<button type="submit" class="quick-browse">'+(query ? "Search the full library" : "Browse all authors and books")+'</button>';
   quickResults.hidden = false;
@@ -1095,10 +1106,10 @@ function previewBook(event){
   if(!id||id===from){clearPreview(el);return;}
   el.dataset.previewId=button.dataset.previewBook=id;
   const w=works.get(id);
-  const reason=edge?whyRelated(from,edge):lengthText(readingLength(id));
+  const reason=edge?whyRelated(from,edge):durationText(readingLength(id))+" to read";
   el.querySelector(".raised")?.classList.remove("raised");
   button.classList.add("raised");
-  el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview'+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
+  el.querySelector(".peek-copy").innerHTML='<div class="peek-label">Preview · '+s(pageCount(id))+(publicationDate(w)?" · "+s(publicationDate(w)):"")+'</div>'+
     '<div class="peek-title">'+s(w.title)+'</div><div class="peek-by">'+s(w.author||"Collective work")+'</div>'+
     '<p class="peek-excerpt">'+invitation(id,true)+'</p><p class="peek-reason">'+s(reason)+'</p>';
   el.querySelector(".orbit-actions").dataset.selected="Selected · "+title(from);
@@ -1288,6 +1299,152 @@ document.addEventListener("click",event=>{
   fiveOrigin={id:link.hash.split("/")[2],url:"#/"+lastRoute,orbit:!!el,fromFive:active==="five",settings:hasFilters(trail)?lensSettings(trail):null};
 });
 
+/* A temporary shortlist shared by Gallery, Orbit and the twelve homepage picks.
+   This intentionally never writes to the personal reading record. */
+const compareTray=(()=>{
+  const limit=5;
+  let ids=[],dock,dialog,folded=false;
+  const count=()=>ids.length;
+  const shortcut=()=>'<button type="button" class="compare-add" title="Add this book to the comparison tray">＋ Compare</button>';
+  const jacket=id=>'<img alt="" src="'+s(data.covers[id].asset)+'">';
+  const remove=id=>'<button type="button" data-unpin="'+s(id)+'" aria-label="Remove '+s(title(id))+' from comparison">×</button>';
+  function paint(){
+    if(!dock)return;
+    dock.hidden=!ids.length;
+    dock.classList.toggle("folded",folded);
+    dock.innerHTML=ids.length?'<div class="compare-stack">'+ids.map(id=>
+      '<span title="'+s(title(id))+'">'+jacket(id)+remove(id)+'</span>').join("")+'</div>'+
+      '<button type="button" data-review>Compare <b>'+count()+' / '+limit+'</b></button>'+
+      '<button type="button" data-fold aria-label="'+(folded?"Expand":"Collapse")+' comparison tray" aria-expanded="'+!folded+'">'+(folded?"＋":"−")+'</button>':"";
+  }
+  function mount(){
+    dialog?.close();
+    dock?.remove();
+    dock=null;
+    if(!main.querySelector(".discover"))return;
+    ids=ids.filter(id=>works.has(id)&&readingLength(id)&&data.covers[id]);
+    dock=document.createElement("aside");
+    dock.className="compare-dock";
+    dock.setAttribute("aria-label","Comparison tray");
+    dock.setAttribute("aria-live","polite");
+    paint();
+    main.append(dock);
+  }
+  function add(id){
+    if(!works.has(id)||!readingLength(id)||!data.covers[id])return;
+    if(ids.includes(id))return shelfActions.notify(title(id)+" is already in the comparison tray.");
+    if(ids.length===limit)return shelfActions.notify("The tray holds five books. Remove one to make room.");
+    ids.push(id);
+    folded=false;
+    paint();
+  }
+  function traits(id,key){
+    const labels=data.orbitFacets[id]?.[key]||[];
+    return labels.map(label=>{
+      const shared=ids.some(other=>other!==id&&data.orbitFacets[other]?.[key]?.includes(label));
+      return '<span class="trait'+(shared?' shared':'')+'">'+(shared?'<span aria-label="Shared">✦ </span>':"")+s(label)+'</span>';
+    }).join("")||"Unclassified";
+  }
+  function relations(id){
+    const a=works.get(id).authorId;
+    if(!a)return "No recorded link";
+    const peers=new Set(ids.filter(other=>other!==id).map(other=>works.get(other).authorId));
+    const links=data.influences.filter(e=>a===e.earlier||a===e.later).map(e=>{
+      const other=a===e.earlier?e.later:e.earlier;
+      // A review, portrait or correspondence does not establish influence.
+      const outward=a===e.earlier;
+      let label=e.kind;
+      if(["Acknowledged influence","Acknowledged debt","Acknowledged model"].includes(e.kind))
+        label=outward?"Influenced":"Influenced by";
+      if(e.kind==="Visual response")label=outward?"Visual response by":"Visual response to";
+      if(e.kind==="Critical appreciation")label=outward?"Appreciated by":"Admired";
+      return {shared:peers.has(other),label,name:authors.get(other)?.name};
+    }).filter(e=>e.name).sort((a,b)=>Number(b.shared)-Number(a.shared));
+    const same=peers.has(a)?'<span class="trait shared">✦ Same author</span>':"";
+    return same+links.slice(0,Math.max(2,links.filter(e=>e.shared).length)).map(e=>
+      '<div class="writer-tie'+(e.shared?' shared':'')+'"><small>'+s(e.label)+'</small>'+(e.shared?"✦ ":"")+s(e.name)+'</div>').join("")||"No recorded link";
+  }
+  function scale(id,key){
+    const value=data.readings[id]?.[key];
+    if(!value)return "Not assessed";
+    return '<span class="measure" aria-hidden="true">'+[1,2,3].map(n=>n<=value?"<i></i>":"<i class=dim></i>").join("")+'</span>'+s(scoreLabel(key,value));
+  }
+  function renderTable(){
+    const row=(name,read)=>'<tr><th scope="row">'+name+'</th>'+ids.map(id=>
+      '<td><small class="metric-name" aria-hidden="true">'+name+'</small>'+read(id)+'</td>').join("")+'</tr>';
+    const columns=ids.map(id=>{
+      const w=works.get(id);
+      return '<th scope="col">'+remove(id)+jacket(id)+'<strong>'+s(w.title)+'</strong><span>'+s(w.author||"Collective work")+'</span></th>';
+    }).join("");
+    const metricRows=scoreFields.map(key=>row(key[0].toUpperCase()+key.slice(1),id=>scale(id,key))).join("");
+    return '<header><div><h2 id="compare-heading">Compare books</h2><p>'+
+      (ids.length===1?"Add another cover in Discover to compare.":"✦ Shared themes, styles and author connections")+'</p></div>'+
+      '<button type="button" data-clear-tray>Clear all</button><button type="button" data-dismiss aria-label="Close comparison">×</button></header>'+
+      '<div class="compare-scroll" tabindex="0" role="region" aria-label="Side-by-side book comparison">'+
+      '<table style="--books:'+count()+'"><thead><tr><th scope="col">Reading profile</th>'+columns+'</tr></thead><tbody>'+
+      row("Length",id=>'<b>'+pageCount(id)+'</b>')+
+      row("Time",id=>'<b>'+durationText(readingLength(id))+'</b>')+metricRows+
+      row("Themes",id=>traits(id,"theme"))+row("Writing style",id=>traits(id,"style"))+
+      row("Author links",relations)+
+      row("Edition",id=>s(readingLength(id).edition||"Personal copy"))+
+      '</tbody></table></div><footer><span>First-read estimates · Page counts vary by edition.</span>'+
+      '<nav aria-label="Scroll comparison"><button type="button" data-scroll="-1" aria-label="Previous column">←</button>'+
+      '<button type="button" data-scroll="1" aria-label="Next column">→</button></nav></footer>';
+  }
+  function sizePanel(){
+    if(!dialog?.open)return;
+    const scroller=dialog.querySelector(".compare-scroll");
+    dialog.style.setProperty("--columns",count());
+    dialog.querySelector("nav").hidden=scroller.scrollWidth<=scroller.clientWidth+1;
+  }
+  window.addEventListener("resize",sizePanel);
+  function review(){
+    if(!ids.length)return;
+    dialog=document.createElement("dialog");
+    dialog.className="compare-panel";
+    dialog.setAttribute("aria-labelledby","compare-heading");
+    dialog.innerHTML=renderTable();
+    dialog.addEventListener("close",e=>e.target.remove(),{once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+    sizePanel();
+    dialog.querySelector("[data-dismiss]").focus({preventScroll:true});
+  }
+  document.addEventListener("click",event=>{
+    const button=event.target.closest("button");
+    if(!button)return;
+    if(button.matches(".compare-add"))return add(button.closest(".discover").dataset.centre);
+    if(!button.closest(".compare-panel,.compare-dock"))return;
+    if(button.hasAttribute("data-review"))return review();
+    if(button.hasAttribute("data-dismiss"))return dialog.close();
+    if(button.hasAttribute("data-fold")){
+      folded=!folded;
+      paint();
+      return dock.querySelector("[data-fold]").focus({preventScroll:true});
+    }
+    if(button.hasAttribute("data-scroll")){
+      const width=dialog.querySelector("td").getBoundingClientRect().width;
+      dialog.querySelector(".compare-scroll").scrollBy({left:Number(button.dataset.scroll)*width});
+      return;
+    }
+    if(button.hasAttribute("data-unpin")||button.hasAttribute("data-clear-tray")){
+      ids=button.hasAttribute("data-clear-tray")?[]:ids.filter(id=>id!==button.dataset.unpin);
+      paint();
+      if(dialog?.open&&ids.length){
+        const {scrollLeft,scrollTop}=dialog.querySelector(".compare-scroll");
+        dialog.innerHTML=renderTable();
+        sizePanel();
+        dialog.querySelector(".compare-scroll").scrollTo(scrollLeft,scrollTop);
+        dialog.querySelector("[data-dismiss]").focus({preventScroll:true});
+      }else if(!ids.length){
+        dialog?.close();
+        main.querySelector(".compare-add")?.focus({preventScroll:true});
+      }else dock.querySelector("[data-review]").focus({preventScroll:true});
+    }
+  });
+  return {mount,add,count,shortcut};
+})();
+
 /* The map stays mounted during a save, including its current lens and centre. */
 const discoverDrop=(()=>{
   const covers=".discover .focus-art,.discover .satellite,.discover .orbit-strip button,.selection .pick-art";
@@ -1295,9 +1452,10 @@ const discoverDrop=(()=>{
   const {notify}=shelfActions;
   let drag,dialog;
   function shortcut(){
-    return localTracker&&snapshot()?'<button type="button" class="discover-save" aria-haspopup="dialog" title="Drag a cover or choose a destination">⠿ Save to…</button>':"";
+    return compareTray.shortcut()+(localTracker&&snapshot()?'<button type="button" class="discover-save" aria-haspopup="dialog" title="Drag a cover or choose a destination">⠿ Save to…</button>':"");
   }
   async function save(source,id,target,year){
+    if(target==="compare")return compareTray.add(id);
     const before=snapshot(),name=title(id);
     if(!before||!source.isConnected||!works.has(id))return;
     const state=structuredClone(before.state);
@@ -1341,9 +1499,11 @@ const discoverDrop=(()=>{
   }
 
   function options(year){
-    return '<div class="discover-targets">'+[
+    const places=localTracker&&snapshot()?[
       ["owned","My shelf","Mark owned"],["future","To read","Future list"],["path",year+" path","Add to year"]
-    ].map(([key,label,help])=>'<button type="button" data-place="'+key+'">'+label+'<small>'+help+'</small></button>').join("")+'</div>';
+    ]:[];
+    places.push(["compare","Compare",compareTray.count()+" of 5"]);
+    return '<div class="discover-targets">'+places.map(([key,label,help])=>'<button type="button" data-place="'+key+'">'+label+'<small>'+help+'</small></button>').join("")+'</div>';
   }
   document.addEventListener("click",event=>{
     const source=event.target.closest(".discover-save")?.closest(".discover");
@@ -1368,7 +1528,7 @@ const discoverDrop=(()=>{
   });
 
   function origin(event){
-    if(!localTracker||!snapshot()||event.target.closest(".jacket-dots"))return;
+    if(event.target.closest(".jacket-dots"))return;
     return event.target.closest(covers);
   }
   function arm(event,point,pointer){
@@ -1580,7 +1740,7 @@ function orbitScene(ids,n,homePage,year,id){
     copy:'<div class="orbit-kicker">'+(id===ids[n]?orbitNumber(n+1)+' / '+orbitNumber(ids.length):"Related reading")+(label?'<i></i>'+s(label):'')+'</div>'+
       '<'+heading+' class="orbit-title" style="--size:'+(w.title.length>46?3.5:w.title.length>24?4.4:5.7)+'vw">'+href(book(id),w.title)+'</'+heading+'>'+
       '<p class="focus-by">'+byline(w)+'</p><p class="focus-blurb">'+teaser+'</p>'+
-      '<div class="orbit-meta"><span>~ '+length.roundedPages.toLocaleString()+' pages</span><span>'+durationText(length)+'</span><span>'+
+      '<div class="orbit-meta"><span>'+pageCount(id)+'</span><span>'+durationText(length)+'</span><span>'+
       s(scoreLabel("difficulty",level.difficulty))+'</span></div>'+
       (item?.scope?meta(item.scope):""),
     links:href(book(id),"Read the guide ↗","button read-guide")+fiveLink(id)+(item?href("#/club/"+year+"/"+item.id,"Journal","text-link"):"")
