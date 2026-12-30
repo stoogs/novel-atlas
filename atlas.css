@@ -500,9 +500,9 @@ input,select,.tracker-body input,.tracker-body select,.tracker-body textarea{bor
 .club-item h3{margin:9px 0 5px;font-size:clamp(1.55rem,2.2vw,2.15rem);text-wrap:balance;letter-spacing:-.035em}
 .attributes{margin-top:13px;border-top:1px solid var(--rule);padding-top:10px;color:#1f3ca9;font:550 .78rem/1.4 var(--sans)}
 .club-note{margin-top:8px;font-size:1.05rem;line-height:1.34;color:#323641}
-.club-item a:is(:hover,:focus-visible) .plinth,.card:is(:hover,:focus-visible) .folio{background:#233bfa;color:white}
-.club-item a:is(:hover,:focus-visible) .enter{background:white;color:var(--accent);border-color:white}
-.club-item a:is(:hover,:focus-visible) h3{color:var(--accent)}
+.club-item a:is(:hover,:focus-visible,.jacket-over) .plinth,.card:is(:hover,:focus-visible,.jacket-over) .folio{background:#233bfa;color:white}
+.club-item a:is(:hover,:focus-visible,.jacket-over) .enter{background:white;color:var(--accent);border-color:white}
+.club-item a:is(:hover,:focus-visible,.jacket-over) h3{color:var(--accent)}
 .club-page .tracker-empty{margin:48px 0 90px}
 .club-back{padding-block:22px}
 .log-layout{display:grid;grid-template-columns:minmax(0,.78fr) minmax(0,1.3fr);gap:6vw;margin-bottom:48px}
@@ -554,7 +554,7 @@ input,select,.tracker-body input,.tracker-body select,.tracker-body textarea{bor
 @media(prefers-reduced-motion:no-preference){
  .button,.plinth,.card .folio,.enter,.top nav a:after{transition:transform .24s,background .3s,color .25s}
  .plinth .folio,.card .folio img,.hero-art .folio{transition:transform .47s cubic-bezier(.22,.76,.2,1)}
- .club-item a:is(:hover,:focus-visible) .folio,.card:is(:hover,:focus-visible) .folio img{transform:perspective(700px) rotateY(-13deg) rotateZ(-4deg) scale(1.06)}
+ .club-item a:is(:hover,:focus-visible,.jacket-over) .folio,.card:is(:hover,:focus-visible,.jacket-over) .folio img{transform:perspective(700px) rotateY(-13deg) rotateZ(-4deg) scale(1.06)}
  .hero:hover .hero-art .folio.one{transform:translateY(-3%) rotate(-3deg)}
  .hero:hover .hero-art .folio.two{transform:translateX(9%) rotate(19deg)}
  .hero:hover .hero-art .folio.three{transform:translateX(-6%) rotate(-24deg)}
@@ -916,8 +916,8 @@ input,select,.tracker-body input,.tracker-body select,.tracker-body textarea{bor
 .shelf-reel a:hover{color:var(--accent)}
 @media(prefers-reduced-motion:no-preference){
  .focus-art,.pick-art .folio,.shelf-reel .folio{transition:transform .35s ease}
- .focus-art:hover{transform:rotate(0) scale(1.04)}
- .pick>a:hover .folio,.shelf-reel a:hover .folio{transform:translateY(-3px) rotate(3deg)}
+ .focus-art:is(:hover,.jacket-over){transform:rotate(0) scale(1.04)}
+ .pick>a:is(:hover,.jacket-over) .folio,.shelf-reel a:is(:hover,.jacket-over) .folio{transform:translateY(-3px) rotate(3deg)}
  .spotlight>*{animation:appear .38s ease-out}
  @keyframes appear{from{opacity:.15;translate:0 8px}to{opacity:1;translate:0}}
 }
@@ -998,7 +998,7 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 
 .card .folio,.pick-art,.plinth,.shelf-art,.log-layout aside,.collection-tile,.collection-tile:nth-child(n){background:var(--wash);border-radius:4px}
 .collection-tile:nth-child(even),.pick:nth-child(3n+2) .pick-art,.tile:nth-child(3n+2) .folio,.club-item:nth-child(3n+2) .plinth{--wash:radial-gradient(ellipse at 40% 90%,#275053,#151928 83%)}
-.pick>a:hover .pick-art,.collection-tile:nth-child(n):hover,.club-item a:is(:hover,:focus-visible) .plinth,.card:is(:hover,:focus-visible) .folio{background:radial-gradient(ellipse at 50% 80%,#685096,#2e2045)}
+.pick>a:is(:hover,.jacket-over) .pick-art,.collection-tile:nth-child(n):is(:hover,.jacket-over),.club-item a:is(:hover,:focus-visible,.jacket-over) .plinth,.card:is(:hover,:focus-visible,.jacket-over) .folio{background:radial-gradient(ellipse at 50% 80%,#685096,#2e2045)}
 .origin[href^="#/lists/wc"],.cover-mark .mark-wc{background:#153f42;color:#b8f5e8;border-color:#406d70}
 .cover-mark .mark-unread{background:#262438;color:#cdc8df;box-shadow:inset 0 0 0 1px #ffffff18}
 .cover-mark .mark-reading,.book-badges .read-tag:is(.future,.reading){background:#633cc2}
@@ -1071,7 +1071,7 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 .satellite small{position:absolute;top:102%;color:#e0d7fa;font:500 clamp(8px,.72cqw,11px) var(--mono)}
 .cosmos .record-art{display:block;width:100%;height:100%;min-height:0;object-fit:contain;filter:drop-shadow(2px 6px 7px #040214a6);float:none;margin:0}
 .satellite:hover img,.satellite:focus-visible img{filter:drop-shadow(0 0 13px #d9c8ff99)}
-.star-map .focus-art:hover{transform:rotate(0) scale(1.045)}
+.star-map .focus-art:is(:hover,.jacket-over){transform:rotate(0) scale(1.045)}
 .fan .star-map .focus-art{width:48%;height:72%;transform:rotate(-4deg)}
 .fan .satellite{width:40%;height:61%;left:calc(50% + 15% * var(--side));top:calc(50% + 2.5% * var(--distance));transform:translate(-50%,-50%) rotate(calc(8deg * var(--side))) scale(calc(1 - .08 * var(--distance)));z-index:calc(3 - var(--distance))}
 .fan .satellite small,.fan .satellite.outer{display:none}
@@ -1118,8 +1118,8 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
  .satellite,.orbit-strip button,.star-map .focus-art,.collection-art img,.next-guide img{transition:transform .42s cubic-bezier(.18,.75,.19,1),left .5s,top .5s,width .5s,height .5s,translate .35s,opacity .28s}
  .star-map .sky g{transform-origin:center;animation:precess 28s ease-in-out infinite alternate}
  .sun .focus-art img,.orbit-title,.focus-blurb{animation:appear .38s ease-out}
- .collection-tile:hover img:first-child{transform:translateX(-20%) rotate(-14deg)}
- .collection-tile:hover img:last-child{transform:translateX(20%) rotate(14deg)}
+ .collection-tile:is(:hover,.jacket-over) img:first-child{transform:translateX(-20%) rotate(-14deg)}
+ .collection-tile:is(:hover,.jacket-over) img:last-child{transform:translateX(20%) rotate(14deg)}
  .next-guide:has(a:hover) img{transform:rotate(-6deg) scale(1.09)}
  @keyframes precess{to{transform:rotate(24deg) scale(.93)}}
 }
@@ -1453,8 +1453,8 @@ h3{font-size:1.35rem}
  .previewing .peek-copy{animation:appear .18s ease-out}
 }
 @media(hover:hover){
- .grid .card:is(:hover,:focus-visible) .folio,.pick>a:is(:hover,:focus-visible) .pick-art{overflow:visible;z-index:4}
- .grid .card:is(:hover,:focus-visible) .folio img,.pick>a:is(:hover,:focus-visible) .pick-art img{transform:scale(1.29);object-fit:contain;filter:drop-shadow(0 9px 16px #040314bc)}
+ .grid .card:is(:hover,:focus-visible,.jacket-over) .folio,.pick>a:is(:hover,:focus-visible,.jacket-over) .pick-art{overflow:visible;z-index:4}
+ .grid .card:is(:hover,:focus-visible,.jacket-over) .folio img,.pick>a:is(:hover,:focus-visible,.jacket-over) .pick-art img{transform:scale(1.29);object-fit:contain;filter:drop-shadow(0 9px 16px #040314bc)}
 }
 @container(max-width:1100px){
  .orbit-tools{gap:7px}
@@ -1496,6 +1496,16 @@ h3{font-size:1.35rem}
 /* The selected jacket stays put. Bring the actual card above its siblings. */
 .cosmos .satellite.raised{z-index:8;transform:translate(-50%,-50%) scale(1.48)}
 .cosmos.fan .satellite.raised{transform:translate(-50%,-54%) rotate(calc(3deg * var(--side))) scale(1.06)}
+/* Let the jacket beside an outside preview stay visible and selectable.
+   Keep the selected book fixed and use only the space within the deck. */
+.cosmos.fan .satellite.raised:is([data-slot="-2"],[data-slot="2"]){
+  transform:translate(calc(-50% + 5.5% * var(--side)),-53%) rotate(calc(2deg * var(--side))) scale(.96);
+}
+.fan .moons:has([data-slot="-2"].raised) [data-slot="-1"],
+.fan .moons:has([data-slot="2"].raised) [data-slot="1"]{
+  z-index:4;
+  transform:translate(calc(-50% + 13% * var(--side)),-50%) rotate(calc(6deg * var(--side))) scale(.86);
+}
 .satellite.raised small{visibility:hidden}
 .cosmos .satellite.raised img{filter:drop-shadow(0 12px 12px #08051acc) drop-shadow(0 0 7px #c5f8ff70)}
 .cosmos .orbit-strip button.raised{z-index:4;transform:translateY(-13%) scale(1.25);opacity:1}
@@ -1813,7 +1823,7 @@ h3{font-size:1.35rem}
 .jacket-dots{position:absolute;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:#0d0a1ee6;color:#f6f1ff;box-shadow:0 2px 6px #09051050;border:1px solid #fff7;border-radius:50%;width:var(--dot);height:var(--dot);padding:0;line-height:1;font-family:Arial,sans-serif;font-size:calc(var(--dot)*.44);letter-spacing:0;cursor:pointer}
 .jacket-dots.tiny{background:#100d20e0}
 .jacket-dots[hidden]{display:none}
-.jacket-dots:hover,.jacket-dots:focus-visible{color:#121127;background:var(--mint);outline:2px solid #130f29}
+.jacket-dots:hover,.jacket-dots:focus-visible{z-index:10;color:#121127;background:var(--mint);outline:2px solid #130f29}
 @media(hover:hover) and (pointer:fine){
  .jacket-dots.tiny:not(.hot,:hover,:focus-visible){opacity:0}
 }
@@ -1916,7 +1926,7 @@ h3{font-size:1.35rem}
 .unified-shelf .shelf-art a{width:min(120px,91%);position:relative;transition:transform .2s}
 .unified-shelf .shelf-art .folio{height:178px;background:transparent;border-radius:2px}
 .unified-shelf .shelf-art img{object-position:bottom;filter:drop-shadow(3px 3px 6px #03010a90)}
-.unified-shelf .shelf-art a:hover{transform:translateY(-5px) rotate(-1deg)}
+.unified-shelf .shelf-art a:is(:hover,.jacket-over){transform:translateY(-5px) rotate(-1deg)}
 .shelf-symbol{display:grid;place-items:center;position:absolute;width:25px;height:25px;top:3px;left:max(2px,calc(50% - 68px));border-radius:50%;background:#94f6d7;color:#101825;box-shadow:0 0 0 2px #141226,0 3px 9px #070417a6;pointer-events:none}
 [data-shelf-group=future] .shelf-symbol{background:#ceb7fc}
 .unified-shelf .shelf-caption{padding:17px 1px 0;text-align:center;flex:none}

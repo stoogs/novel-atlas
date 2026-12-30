@@ -1327,7 +1327,7 @@ function moon(id,k,count,side,attribute,label,number){
   const x=50+43*Math.cos(t), y=49+39*Math.sin(t);
   const style='--x:'+x.toFixed(2)+'%;--y:'+y.toFixed(2)+'%;--twist:'+turn+'deg;--side:'+side+';--distance:'+Math.abs(side);
   return '<button type="button" class="satellite'+(Math.abs(side)>2?' outer':'')+'" '+attribute+
-    ' aria-label="Explore '+s(label)+'" style="'+style+'">'+thumb(id)+'<small>'+orbitNumber(number)+'</small></button>';
+    ' data-slot="'+side+'" aria-label="Explore '+s(label)+'" style="'+style+'">'+thumb(id)+'<small>'+orbitNumber(number)+'</small></button>';
 }
 function trailFor(key,seed){
   const trail=trails.get(key);
