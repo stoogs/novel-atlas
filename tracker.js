@@ -931,6 +931,36 @@ const readingShelf=(()=>{
       '<h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+meter+
       ownedEdition.button(id)+href(book(id),"Open book ↗","leaf-open")+'</div>';
   }
+  // This is a local display choice, independent of the reading record.
+  const layoutKey="novel-atlas:shelf-view:"+location.pathname;
+  let layout="covers";
+  try{if(localStorage.getItem(layoutKey)==="spines")layout="spines";}catch{}
+  function switcher(){
+    const choices={covers:"M3 3h7v8H3z M14 3h7v8h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+      spines:"M2 3h5v18H2z M9 6h4v15H9z M14 4l4-1 4 17-4 1z"};
+    return '<div class="shelf-mode" role="group" aria-label="Shelf view">'+Object.entries(choices).map(([name,path])=>
+      '<button type="button" data-layout="'+name+'" aria-pressed="'+(layout===name)+'"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="'+path+'"/></svg>'+
+      (name==="covers"?"Covers":"Spines")+'</button>').join("")+'</div>';
+  }
+  const cloth=["#264f85","#993c54","#266058","#694586","#a6472c","#3c497f","#196677","#672744","#495e3d","#464066","#874226","#284766"];
+  function binding(key,item,index){
+    const {id,title}=item,author=works.get(id).author,length=readingLength(id);
+    const pages=length?.pages||0;
+    // Keep colours and trim sizes stable when reordering or editing an edition.
+    let seed=0;
+    for(const c of id)seed=(Math.imul(seed,31)+c.codePointAt(0))>>>0;
+    const n=pages||300;
+    // Compress only the tails of the scale for thin pamphlets and boxed sets.
+    const width=n<250?34+n*.024:Math.min(110,n*.16);
+    const height=244+seed%5*9;
+    const info=[title,author,pageCount(id),length&&durationText(length)].filter(Boolean).join(" · ");
+    const stamp=key==="future"?String(index+1).padStart(2,"0"):icon(key);
+    const style="--binding:"+cloth[(seed>>>8)%cloth.length]+";--thickness:"+width+"px;--trim:"+height+"px";
+    return '<button type="button" class="backstrip" style="'+style+'" data-blurb="'+s(info)+'" aria-label="'+s("Show cover for "+info)+'" aria-expanded="false">'+
+      '<span class="cloth style-'+(seed>>>16)%3+(width<49?' slim':'')+'" aria-hidden="true">'+
+      '<span class="foil">'+stamp+'</span><span class="lettering"><b>'+s(title)+'</b><small>'+s(author.split(" ").at(-1))+'</small></span>'+
+      '<span class="imprint">'+(pages?(length.assumed?"~":"")+pages.toLocaleString():"✧")+'</span></span></button>';
+  }
   function card(key,item,index){
     const {id,owned,finish}=item;
     const open=key==="reading";
@@ -939,10 +969,10 @@ const readingShelf=(()=>{
     const art='<div class="shelf-art"><a href="'+book(id)+'" tabindex="-1" aria-hidden="true">'+folio(id)+'</a>'+symbol+'</div>';
     const details='<div class="shelf-caption"><h3>'+href(book(id),item.title)+'</h3><div class="metadata">'+byline(works.get(id))+'</div>'+(ownedEdition.button(id,true)||pageLabel(id))+'</div>';
     const remove=owned?'<form data-reading-action="hold" data-item="'+s(id)+'"><button type="submit" class="holding-link" value="" aria-label="Remove '+s(item.title)+' from owned books" title="Remove ownership">×</button></form>':"";
-    return '<li data-shelf-book="'+s(id)+'">'+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
+    return '<li data-shelf-book="'+s(id)+'">'+binding(key,item,index)+(open?'<div class="open-volume">'+art+page(item)+'</div>':art+details)+
       '<div class="shelf-foot"><button type="button" class="shelf-grip" aria-label="Move '+s(item.title)+'" title="Drag or choose where to move this book">'+
-      '<svg width="11" height="14" viewBox="0 0 11 14" fill="currentColor" aria-hidden="true">'+[2,7,12].map(y=>'<circle cx="3" cy="'+y+'" r="1.4"/><circle cx="8" cy="'+y+'" r="1.4"/>').join("")+'</svg>'+
-      (key==="future"?String(index+1)+" · ":"")+'Move</button>'+coverMark(id)+(key==="finished"&&finish?'<time datetime="'+s(finish)+'">'+s(finish)+'</time>':"")+
+      '<svg width="11" height="14" viewBox="0 0 11 14" fill="currentColor" aria-hidden="true">'+[2,7,12].map(y=>'<circle cx="3" cy="'+y+'" r="1.4"/><circle cx="8" cy="'+y+'" r="1.4"/>').join("")+'</svg><span>'+
+      (key==="future"?String(index+1)+" · ":"")+'Move</span></button>'+coverMark(id)+(key==="finished"&&finish?'<time datetime="'+s(finish)+'">'+s(finish)+'</time>':"")+
       remove+'</div></li>';
   }
   function shelves(rows,state){
@@ -954,7 +984,8 @@ const readingShelf=(()=>{
         (key==="future"?(state.futureOrder?'<button type="button" class="reset-order">Use suggested order</button>':href("#/tracker/future","Suggested order ↗","text-link")):"")+'</div>'+
         '<ul class="shelf-run">'+items.map((item,i)=>card(key,item,i)).join("")+'</ul></section>';
     }).join("");
-    return '<div class="personal-shelf unified-shelf">'+(sections||'<p class="tracker-empty">Your shelf is empty. Add a book below or mark one as reading, finished or to read.</p>')+'</div>';
+    return '<div class="personal-shelf unified-shelf" data-view="'+layout+'">'+
+      (sections?'<p class="shelf-instructions">Select a spine to see its cover and controls. Width follows page count. Drag to move.</p>':"")+(sections||'<p class="tracker-empty">Your shelf is empty. Add a book below or mark one as reading, finished or to read.</p>')+'</div>';
   }
   function bar(rows){
     return '<div class="shelf-jumps">'+rows.map(([key,items])=>
@@ -962,7 +993,7 @@ const readingShelf=(()=>{
   }
   function view(state){
     const rows=groups(state);
-    return '<div class="shelf-toolbar"><div class="shelf-tools">'+bar(rows)+'<button class="button" type="button" data-add-title>+ Add book</button></div>'+
+    return '<div class="shelf-toolbar"><div class="shelf-tools">'+bar(rows)+switcher()+'<button class="button" type="button" data-add-title>+ Add book</button></div>'+
       orbitOption(rows.flatMap(([,items])=>items.map(x=>x.id)),"My shelf")+'</div>'+yearPath.dock()+shelves(rows,state)+
       '<div class="add-caption"><h2>Add a book</h2>'+href("#/tracker/future","Future reading","text-link")+'</div>';
   }
@@ -974,12 +1005,52 @@ const readingShelf=(()=>{
     document.querySelector(".shelf-jumps").outerHTML=bar(rows);
   }
   document.addEventListener("click",event=>{
+    const mode=event.target.closest(".shelf-mode button");
+    if(mode){
+      layout=mode.dataset.layout;
+      try{localStorage.setItem(layoutKey,layout);}catch{}
+      const shelf=main.querySelector(".unified-shelf");
+      shelf.dataset.view=layout;
+      for(const button of mode.parentNode.children)button.setAttribute("aria-pressed",String(button===mode));
+      // Leave in-progress page edits visible when changing modes.
+      for(const spine of shelf.querySelectorAll(".backstrip")){
+        turn(spine,!!spine.parentNode.querySelector(".leaf-editor:not([hidden])"));
+      }
+      return;
+    }
+    const spine=event.target.closest(".backstrip");
+    if(spine){
+      turn(spine,spine.getAttribute("aria-expanded")!=="true");
+      spine.scrollIntoView({block:"nearest"});
+      positionLabel(event);
+      return;
+    }
     const key=event.target.closest("[data-shelf-jump]")?.dataset.shelfJump;
     if(!key)return;
     const heading=document.getElementById("shelf-"+key);
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
   });
+  function turn(spine,out){
+    spine.setAttribute("aria-expanded",String(out));
+    spine.setAttribute("aria-label",(out?"Show spine for ":"Show cover for ")+spine.dataset.blurb);
+    spine.parentNode.classList.toggle("face-out",out);
+  }
+  // Keep the full label in the viewport, including the last book on a row.
+  function positionLabel(event){
+    const spine=event.target.closest?.(".backstrip");
+    if(!spine||spine.parentNode.classList.contains("face-out"))return;
+    const jacket=spine.parentNode.querySelector(".shelf-art img");
+    if(jacket&&!spine.style.getPropertyValue("--jacket-edge"))
+      spine.style.setProperty("--jacket-edge","url("+JSON.stringify(jacket.src)+")");
+    const rect=spine.getBoundingClientRect(),run=spine.closest(".shelf-run").getBoundingClientRect();
+    const width=Math.min(320,run.width-8);
+    const left=Math.max(run.left+4,Math.min(rect.left+(rect.width-width)/2,run.right-4-width));
+    spine.style.setProperty("--note-width",width+"px");
+    spine.style.setProperty("--note-left",(left-rect.left)+"px");
+  }
+  document.addEventListener("pointerover",positionLabel);
+  document.addEventListener("focusin",positionLabel);
   function updateCopy(id,state){
     const row=main.querySelector('[data-shelf-book="'+CSS.escape(id)+'"]');
     if(!row)return;
@@ -987,11 +1058,13 @@ const readingShelf=(()=>{
     const items=groups(state).find(([name])=>name===key)?.[1];
     const index=items?.findIndex(x=>x.id===id);
     if(!(index>=0))return;
+    const wasOpen=row.classList.contains("face-out");
     if(key==="future"&&!state.futureOrder){
       row.parentElement.innerHTML=items.map((item,i)=>card(key,item,i)).join("");
     }else row.outerHTML=card(key,items[index],index);
+    if(wasOpen&&layout==="spines")main.querySelector('[data-shelf-book="'+CSS.escape(id)+'"] .backstrip').focus({preventScroll:true});
   }
-  return {view,update,updateCopy,labels,icon};
+  return {view,update,updateCopy,labels,icon,faceOut:node=>turn(node.querySelector(".backstrip"),true)};
 })();
 
 /* Shelf gestures, progress and keyboard moves all commit through the same revision check. */
@@ -1038,11 +1111,13 @@ const shelfActions=(()=>{
       for(const form of drafts){
         const node=bookNode(form.dataset.item);
         if(node){
+          readingShelf.faceOut(node);
           node.querySelector(".leaf-editor").replaceWith(form);
           node.querySelector(".edit-page").setAttribute("aria-expanded","true");
         }
       }
       const node=bookNode(id);
+      if(!undoable&&node?.querySelector(".edit-page"))readingShelf.faceOut(node);
       const focus=node?.querySelector(undoable?".shelf-grip":".edit-page")||node?.querySelector(".shelf-grip");
       focus?.focus({preventScroll:true});
       if(node && undoable)node.scrollIntoView({block:"nearest"});
@@ -1297,7 +1372,7 @@ const shelfActions=(()=>{
   document.addEventListener("pointerdown",e=>{
     if(drag||!e.isPrimary||e.button!==0||readingSaving)return;
     if(e.target.closest(".jacket-dots"))return;
-    const handle=e.target.closest(".shelf-grip,.path-grip")||(e.pointerType==="mouse"&&e.target.closest(".shelf-art a,.year-art"));
+    const handle=e.target.closest(".shelf-grip,.path-grip")||(e.pointerType==="mouse"&&e.target.closest(".shelf-art a,.year-art,.backstrip[aria-expanded=false]"));
     if(!handle)return;
     const node=handle.closest("[data-shelf-book],[data-year-id]");
     if(!node)return;
