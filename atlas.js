@@ -1076,6 +1076,7 @@ function clearPreview(el){
   el.querySelector(".peek-copy").replaceChildren();
 }
 function previewBook(event){
+  if(document.body.classList.contains('shelf-dragging'))return;
   const button=event.target.closest(".satellite,.orbit-strip button");
   if(!button || !button.isConnected || (event.relatedTarget instanceof Node && button.contains(event.relatedTarget)))return;
   if(event.type==="pointermove" && lastSelection){
@@ -1107,7 +1108,7 @@ function previewBook(event){
   const top=el.querySelector(".orbit-tools").getBoundingClientRect().bottom+3;
   const bottom=el.querySelector(".orbit-actions").getBoundingClientRect().top;
   if(bounds().top<top || bounds().bottom>bottom)copy.querySelector(".peek-excerpt").hidden=true;
-  if(bounds().top<top || bounds().bottom>bottom)copy.querySelector(".peek-title").style.fontSize="1.55rem";
+  if(bounds().top<top || bounds().bottom>bottom)copy.querySelector(".peek-title").style.fontSize="calc(1.55rem + 2pt)";
 }
 for(const type of ["focusin","focusout","pointermove","pointerout"])document.addEventListener(type,previewBook);
 
@@ -1287,6 +1288,189 @@ document.addEventListener("click",event=>{
   fiveOrigin={id:link.hash.split("/")[2],url:"#/"+lastRoute,orbit:!!el,fromFive:active==="five",settings:hasFilters(trail)?lensSettings(trail):null};
 });
 
+/* The map stays mounted during a save, including its current lens and centre. */
+const discoverDrop=(()=>{
+  const covers=".discover .focus-art,.discover .satellite,.discover .orbit-strip button,.selection .pick-art";
+  const snapshot=()=>readingSnapshots.get("tracker");
+  const {notify}=shelfActions;
+  let drag,dialog;
+  function shortcut(){
+    return localTracker&&snapshot()?'<button type="button" class="discover-save" aria-haspopup="dialog" title="Drag a cover or choose a destination">⠿ Save to…</button>':"";
+  }
+  async function save(source,id,target,year){
+    const before=snapshot(),name=title(id);
+    if(!before||!source.isConnected||!works.has(id))return;
+    const state=structuredClone(before.state);
+    let result;
+    if(target==="owned"){
+      const holdings=state.holdings??={};
+      if(holdings[id]?.status==="owned")return notify(name+" is already on your shelf.");
+      holdings[id]={...holdings[id],status:"owned"};
+      result="Marked as owned";
+    }else if(target==="future"){
+      const status=state.books[id]?.status||"unread";
+      if(status==="future")return notify(name+" is already in To read.");
+      if(status!=="unread"&&!confirm("Move “"+name+"” from "+readingStatus[status]+" to To read? Your reading history and notes will stay."))return;
+      coverBacks.changeStatus(state,id,"future");
+      reconcileQueue(state);
+      result="Added to your future list";
+    }else if(target==="path"){
+      if(!readingLength(id))return notify("Add a page count before planning this book.");
+      const plan=(state.plans??={})[year]??=yearPath.get(year);
+      if(plan.ids.includes(id))return notify(name+" is already on your "+year+" path.");
+      plan.ids.push(id);
+      const forecast=yearPath.analyse(year,plan).prediction;
+      result=year+" path"+(forecast?" · Estimated finish "+forecast:"");
+    }else return;
+    try{
+      await yearPath.commit(state,before.revision);
+      const saved=snapshot();
+      if(!source.isConnected)return;
+      coverBacks.refresh(id,{tracker:saved});
+      notify(name+" · "+result,async()=>{
+        if(snapshot().revision!==saved.revision)return notify("Your reading log has changed since this save. Undo is unavailable.");
+        try{
+          await yearPath.commit(before.state,saved.revision);
+          if(source.isConnected){
+            coverBacks.refresh(id,{tracker:snapshot()});
+            notify("Undone · "+name);
+          }
+        }catch(error){notify(error.message);}
+      });
+    }catch(error){notify(error.message);}
+  }
+
+  function options(year){
+    return '<div class="discover-targets">'+[
+      ["owned","My shelf","Mark owned"],["future","To read","Future list"],["path",year+" path","Add to year"]
+    ].map(([key,label,help])=>'<button type="button" data-place="'+key+'">'+label+'<small>'+help+'</small></button>').join("")+'</div>';
+  }
+  document.addEventListener("click",event=>{
+    const source=event.target.closest(".discover-save")?.closest(".discover");
+    if(!source)return;
+    const id=source.dataset.centre,year=yearPath.destination();
+    dialog=document.createElement("dialog");
+    dialog.className="discover-choices";
+    dialog.setAttribute("aria-label","Save "+title(id));
+    dialog.innerHTML='<button type="button" aria-label="Close">×</button><strong>'+s(title(id))+'</strong>'+
+      '<label>Path year <select data-dock-year>'+yearPath.yearOptions(year)+'</select></label>'+options(year)+
+      '<p>You can also drag a cover in Discover to see these destinations. On touchscreens, hold the cover first.</p>';
+    dialog.onchange=()=>dialog.querySelector(".discover-targets").outerHTML=options(dialog.querySelector("select").value);
+    dialog.onclick=e=>{
+      const button=e.target.closest("button");
+      if(!button)return;
+      dialog.close();
+      if(button.dataset.place)save(source,id,button.dataset.place,yearPath.destination());
+    };
+    dialog.addEventListener("close",e=>e.target.remove(),{once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+
+  function origin(event){
+    if(!localTracker||!snapshot()||event.target.closest(".jacket-dots"))return;
+    return event.target.closest(covers);
+  }
+  function arm(event,point,pointer){
+    const source=origin(event),img=source?.querySelector("img[data-jacket]");
+    if(!img||drag)return;
+    drag={source,img,id:img.dataset.jacket,x:point.clientX,y:point.clientY,pointer};
+    if(pointer===null){
+      drag.timer=setTimeout(begin,350);
+      source.addEventListener("touchmove",touchMove,{passive:false});
+    }
+  }
+  function begin(){
+    if(!drag?.source.isConnected)return cancel();
+    const d=drag;
+    d.year=yearPath.destination();
+    const deck=d.source.closest(".cosmos");
+    if(deck)clearPreview(deck);
+    if(d.pointer!==null)d.source.setPointerCapture(d.pointer);
+    d.tray=document.createElement("div");
+    d.tray.className="discover-tray"+(d.y>innerHeight*.62?" above":"");
+    d.tray.innerHTML=options(d.year);
+    d.ghost=document.createElement("div");
+    d.ghost.className="drag-jacket";
+    d.ghost.innerHTML='<img alt=""><span>'+s(title(d.id))+'</span>';
+    d.ghost.firstChild.src=d.img.src;
+    document.body.classList.add("shelf-dragging");
+    document.body.append(d.tray,d.ghost);
+    move(d.x,d.y);
+  }
+  function move(x,y){
+    const d=drag;
+    d.ghost.style.transform="translate("+Math.min(innerWidth-100,Math.max(0,x-50))+"px,"+(y<190?y+46:y-190)+"px)";
+    const hit=document.elementFromPoint(x,y)?.closest(".discover-tray [data-place]");
+    if(hit!==d.hit){
+      d.hit?.classList.remove("ready");
+      hit?.classList.add("ready");
+      d.hit=hit;
+    }
+  }
+  function cancel(){
+    const d=drag;
+    if(!d)return;
+    drag=null;
+    clearTimeout(d.timer);
+    if(d.pointer===null)d.source.removeEventListener("touchmove",touchMove);
+    if(!d.tray)return;
+    if(d.pointer!==null&&d.source.hasPointerCapture(d.pointer))d.source.releasePointerCapture(d.pointer);
+    d.tray.remove();d.ghost.remove();
+    document.body.classList.remove("shelf-dragging");
+    // Prevent the click generated by releasing a dragged link, even outside the tray.
+    const block=e=>{
+      if(e.detail&&d.source.contains(e.target)){e.preventDefault();e.stopImmediatePropagation();}
+    };
+    window.addEventListener("click",block,true);
+    setTimeout(()=>window.removeEventListener("click",block,true),300);
+  }
+  function finish(point){
+    const d=drag;
+    if(d.tray)move(point.clientX,point.clientY);
+    cancel();
+    if(d.hit)save(d.source,d.id,d.hit.dataset.place,d.year);
+  }
+  document.addEventListener("dragstart",e=>{if(drag||origin(e))e.preventDefault();});
+  document.addEventListener("contextmenu",e=>{if(drag?.pointer===null)e.preventDefault();});
+  document.addEventListener("pointerdown",e=>{
+    if(e.isPrimary&&e.pointerType!=="touch"&&e.button===0)arm(e,e,e.pointerId);
+  });
+  document.addEventListener("pointermove",e=>{
+    if(drag?.pointer!==e.pointerId)return;
+    if(!drag.tray&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)begin();
+    if(drag?.tray)move(e.clientX,e.clientY);
+  },true);
+  document.addEventListener("pointerup",e=>{if(drag?.pointer===e.pointerId)finish(e);},true);
+  for(const name of ["pointercancel","lostpointercapture"])document.addEventListener(name,e=>{
+    if(drag?.pointer===e.pointerId)cancel();
+  });
+  document.addEventListener("touchstart",e=>{
+    if(e.touches.length===1)arm(e,e.touches[0],null);
+    else cancel();
+  },{passive:true});
+  function touchMove(e){
+    if(drag?.pointer!==null)return;
+    const {clientX:x,clientY:y}=e.touches[0];
+    if(!drag.tray){
+      if(Math.hypot(x-drag.x,y-drag.y)>8)cancel();
+    }else{
+      if(e.cancelable)e.preventDefault();
+      move(x,y);
+    }
+  }
+  document.addEventListener("touchend",e=>{
+    if(drag?.pointer!==null)return;
+    if(drag.tray&&e.cancelable)e.preventDefault();
+    finish(e.changedTouches[0]);
+  },{passive:false,capture:true});
+  document.addEventListener("touchcancel",cancel);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape")cancel();});
+  window.addEventListener("blur",cancel);
+  window.addEventListener("hashchange",()=>{cancel();dialog?.close();});
+  return {shortcut};
+})();
+
 /* One explorer for the home draw or any ordered set of catalogue records.
    Only the current starting row and related covers are rendered. */
 const orbitMemory = new Map();
@@ -1457,10 +1641,13 @@ function orbitMarkup(ids,name,homePage,year=""){
     '<div class="orbit-layout"><div class="star-map">'+skyArt()+'<div class="moons">'+moons+'</div><div class="sun">'+scene.art+'</div></div>'+
     '<div class="orbit-text"><div class="copy-stage"><div class="focus-copy" aria-live="polite" aria-atomic="true">'+scene.copy+'</div><aside class="peek-copy" aria-live="polite"></aside></div>'+
     '<div class="orbit-actions"><div class="guide-actions">'+scene.links+'</div>'+
-    '<button type="button" data-turn="-1" aria-label="Previous novel">←</button><button type="button" data-turn="1" aria-label="Next novel">→</button></div>'+
-    '<div class="orbit-marks">'+coverMark(id)+quickFuture(id)+'</div><div class="trail-note" aria-live="polite">'+lensNote(trail,lens)+'</div></div></div>'+
+    '<div class="turn-pair"><button type="button" data-turn="-1" aria-label="Previous novel">←</button><button type="button" data-turn="1" aria-label="Next novel">→</button></div></div>'+
+    '<div class="orbit-marks">'+coverMark(id)+quickFuture(id)+(homePage?discoverDrop.shortcut():"")+'</div><div class="trail-note" aria-live="polite">'+lensNote(trail,lens)+'</div></div></div>'+
     '<div class="orbit-tray">'+orbitTray(ids,n,lens,homeDraw,homePage)+
     '</div></div></section>';
+}
+function orbitMarks(el,id){
+  return coverMark(id)+quickFuture(id)+(el.classList.contains("discover")?discoverDrop.shortcut():"");
 }
 function lensNote(trail,lens){
   return (lens.message?'<span class="lens-result">'+lens.message+'</span> ':"")+
@@ -1538,7 +1725,7 @@ function orbitMove(el,step,fromBatch=false,absolute=false,action="seed"){
   }
   el.querySelector(".focus-copy").innerHTML=scene.copy;
   el.querySelector(".guide-actions").innerHTML=scene.links;
-  el.querySelector(".orbit-marks").innerHTML=coverMark(id)+quickFuture(id);
+  el.querySelector(".orbit-marks").innerHTML=orbitMarks(el,id);
   syncMatchTray(el,lens);
   if(action==="back") (el.querySelector("[data-retrace]")||el.querySelector(".focus-art")).focus({preventScroll:true});
   else if(refocus) el.querySelector(refocus.matches(".orbit-strip")&&!lens.filtered?'.orbit-strip [aria-pressed=true]':'.focus-art').focus({preventScroll:true});
@@ -1640,6 +1827,7 @@ document.addEventListener("touchstart",event=>{
   swipe=el&&event.touches.length===1?{el,x:event.touches[0].clientX,y:event.touches[0].clientY}:null;
 },{passive:true});
 document.addEventListener("touchend",event=>{
+  if(event.defaultPrevented)swipe=null;
   if(!swipe)return;
   const {el,x,y}=swipe;
   swipe=null;
